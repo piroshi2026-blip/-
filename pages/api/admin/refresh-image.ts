@@ -1,9 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import Anthropic from '@anthropic-ai/sdk'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
 import { fetchImageViaSearch, fetchWikipediaImage } from '../../../lib/pdca/fetchImage'
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 async function getWikipediaSearchTerm(title: string): Promise<string> {
   const key = process.env.ANTHROPIC_API_KEY?.trim()
@@ -29,10 +28,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, marketId } = req.body as { adminPassword?: string; marketId?: number }
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  const { marketId } = req.body as { marketId?: number }
+  if (!requireAdmin(req, res)) return
   if (!marketId) return res.status(400).json({ error: 'marketId が必要です' })
 
   const sb = getServiceSupabase()

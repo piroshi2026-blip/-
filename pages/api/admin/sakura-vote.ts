@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 /**
  * サクラ投票: 全選択肢に傾斜付きランダムで計150ptを配分。
@@ -13,15 +12,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, marketId, totalAmount = 150 } = req.body as {
-    adminPassword?: string
+  const { marketId, totalAmount = 150 } = req.body as {
     marketId?: number
     totalAmount?: number
   }
 
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
   if (!marketId) return res.status(400).json({ error: 'marketId が必要です' })
 
   const sb = getServiceSupabase()

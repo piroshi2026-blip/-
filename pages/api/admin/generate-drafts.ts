@@ -1,11 +1,10 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import Anthropic from '@anthropic-ai/sdk'
 import { generateDraftCandidate, preloadDraftData } from '../../../lib/pdca/generateDraft'
 import { formatWorldContextForPrompt } from '../../../lib/pdca/fetchContext'
 
 export const maxDuration = 60
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -13,16 +12,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, count = 5, hint, debug } = req.body as {
-    adminPassword?: string
+  const { count = 5, hint, debug } = req.body as {
     count?: number
     hint?: string
     debug?: boolean
   }
 
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   // デバッグモード: Claudeの実際のレスポンスを直接確認
   if (debug) {

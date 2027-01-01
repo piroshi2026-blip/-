@@ -3,7 +3,6 @@ import Link from 'next/link'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 
 export default function Admin() {
-  const ADMIN_PASSWORD = 'yosoru_admin' 
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [passInput, setPassInput] = useState('')
   const [activeTab, setActiveTab] = useState<'markets' | 'categories' | 'users' | 'config' | 'pdca' | 'gacha' | 'proposals'>('markets')
@@ -35,7 +34,6 @@ export default function Admin() {
   const [newCategory, setNewCategory] = useState({ name: '', icon: '', display_order: 0 })
 
   const [pdcaSlot, setPdcaSlot] = useState(0)
-  const [pdcaPassword, setPdcaPassword] = useState('')
   const [pdcaRunning, setPdcaRunning] = useState(false)
   const [pdcaResult, setPdcaResult] = useState<unknown>(null)
 
@@ -66,7 +64,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/x-post-status', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       setXPostStatus(data)
@@ -78,7 +76,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/get-users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       const map: Record<string, string> = {}
@@ -93,7 +91,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/get-analytics', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       if (!data.error) setAnalytics(data)
@@ -107,7 +105,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/get-x-analysis', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       if (!data.error) setXAnalysis(data)
@@ -116,43 +114,85 @@ export default function Admin() {
   }
 
   useEffect(() => {
-    const authStatus = localStorage.getItem('yosoru_admin_auth')
-    if (authStatus === 'true') setIsAuthenticated(true)
+    // 旧方式（ブラウザ側だけの認証）の名残を消す
+    localStorage.removeItem('yosoru_admin_auth')
+    fetch('/api/admin/session')
+      .then(res => res.json())
+      .then(data => setIsAuthenticated(data.authenticated === true))
+      .catch(() => { /* 未ログイン扱い */ })
   }, [])
 
-  const handleLogin = () => {
-    if (passInput === ADMIN_PASSWORD) {
+  const handleLogin = async () => {
+    try {
+      const res = await fetch('/api/admin/session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passInput }),
+      })
+      const data = await res.json()
+      if (!res.ok) { alert(data.error ?? 'ログインに失敗しました'); return }
+      setPassInput('')
       setIsAuthenticated(true)
-      setPdcaPassword(passInput)
-      localStorage.setItem('yosoru_admin_auth', 'true')
-    } else { alert('パスワードが違います') }
+    } catch (e) {
+      alert('ログインエラー: ' + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
-  const handleLogout = () => {
-    setIsAuthenticated(false)
-    localStorage.removeItem('yosoru_admin_auth')
+  const handleLogout = async () => {
+    try {
+      const res = await fetch('/api/admin/session', { method: 'DELETE' })
+      if (!res.ok) throw new Error(`エラー (${res.status})`)
+    } catch (e) {
+      alert('ログアウトに失敗しました: ' + (e instanceof Error ? e.message : String(e)))
+      return
+    }
     window.location.href = '/'
   }
+
+  /** DB 操作はすべて認証付きの管理 API を通す。失敗時は例外を投げる。 */
+  const adminData = useCallback(async (action: string, params: Record<string, unknown> = {}) => {
+    const res = await fetch('/api/admin/data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...params, action }),
+    })
+    const data = await res.json().catch(() => ({}))
+    if (res.status === 401) setIsAuthenticated(false)
+    if (!res.ok) throw new Error(data.error ?? `エラー (${res.status})`)
+    return data
+  }, [])
 
   const fetchData = useCallback(async () => {
     if (!isSupabaseConfigured || !isAuthenticated) return
     setIsLoading(true)
-    const mQuery = supabase.from('markets').select('*, market_options(*)')
-
-    const [m, c, u, cfg] = await Promise.all([
-      mQuery,
-      supabase.from('categories').select('*').order('display_order', { ascending: true }),
-      supabase.from('profiles').select('*').order('point_balance', { ascending: false }),
-      supabase.from('site_config').select('*').single()
-    ])
-    if (m.data) setMarkets(m.data)
-    if (c.data) setCategories(c.data)
-    if (u.data) setUsers(u.data)
-    if (cfg.data) setSiteConfig(cfg.data)
+    try {
+      const data = await adminData('list')
+      setMarkets(data.markets ?? [])
+      setCategories(data.categories ?? [])
+      setUsers(data.users ?? [])
+      if (data.config) setSiteConfig(data.config)
+    } catch (e) {
+      alert('データ取得エラー: ' + (e instanceof Error ? e.message : String(e)))
+    }
     setIsLoading(false)
-  }, [isAuthenticated])
+  }, [isAuthenticated, adminData])
 
-  useEffect(() => { fetchData(); fetchXPostStatus(); fetchUserEmails() }, [fetchData])
+  /** 変更を実行し、成功したら一覧を更新する。成否を返す。 */
+  async function mutate(action: string, params: Record<string, unknown>, label: string): Promise<boolean> {
+    try {
+      await adminData(action, params)
+    } catch (e) {
+      alert(`${label}エラー: ` + (e instanceof Error ? e.message : String(e)))
+      return false
+    }
+    fetchData()
+    return true
+  }
+
+  useEffect(() => {
+    if (!isAuthenticated) return
+    fetchData(); fetchXPostStatus(); fetchUserEmails()
+  }, [fetchData, isAuthenticated])
 
   useEffect(() => {
     setUrlCandidates([])
@@ -191,17 +231,12 @@ export default function Admin() {
 
   async function handleResolve(marketId: number, optionId: number, optionName: string) {
     if(!confirm(`「${optionName}」の結果で確定させますか？`)) return;
-    const { error } = await supabase.rpc('resolve_market', { market_id_input: marketId, winning_option_id: optionId });
-    if (error) { alert('確定エラー: ' + error.message); } else { alert('確定しました'); fetchData(); }
+    if (await mutate('resolveMarket', { id: marketId, optionId }, '確定')) alert('確定しました')
   }
 
-  // 削除時にエラーが出ないよう、関連データの削除を追加しておきました
   async function handleDeleteMarket(id: number, title: string) {
     if (!confirm(`「${title}」を完全に削除しますか？`)) return
-    await supabase.from('bets').delete().eq('market_id', id)
-    await supabase.from('market_options').delete().eq('market_id', id)
-    const { error } = await supabase.from('markets').delete().eq('id', id)
-    if (error) alert('削除失敗: ' + error.message); else fetchData();
+    await mutate('deleteMarket', { id }, '削除')
   }
 
   async function handleRunPdca() {
@@ -211,7 +246,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/run-pdca', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, slot: pdcaSlot }),
+        body: JSON.stringify({ slot: pdcaSlot }),
       })
       const data = await res.json()
       setPdcaResult(data)
@@ -228,7 +263,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/run-pdca', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, mode: 'quick' }),
+        body: JSON.stringify({ mode: 'quick' }),
       })
       const data = await res.json()
       setPdcaResult(data)
@@ -245,7 +280,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/get-pdca-runs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       if (data.tableError) {
@@ -267,7 +302,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/run-pdca', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, mode: 'hourly' }),
+        body: JSON.stringify({ mode: 'hourly' }),
       })
       const data = await res.json()
       setPdcaResult(data)
@@ -284,7 +319,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/get-proposals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       if (data.error && /does not exist|undefined.*table/i.test(data.error)) {
@@ -305,7 +340,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/approve-proposal', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, proposalId, action }),
+        body: JSON.stringify({ proposalId, action }),
       })
       const data = await res.json()
       if (data.ok) {
@@ -326,7 +361,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/test-ai', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword }),
+        body: JSON.stringify({}),
       })
       setAiTestResult(await res.json())
     } catch (e) {
@@ -342,7 +377,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/generate-drafts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, debug: true }),
+        body: JSON.stringify({ debug: true }),
       })
       setAiTestResult(await res.json())
     } catch (e) {
@@ -352,7 +387,6 @@ export default function Admin() {
   }
 
   async function handleGacha() {
-    if (!pdcaPassword) { alert('管理パスワードを入力してください'); return }
     setGachaLoading(true)
     setGachaCards([])
     setGachaEdits([])
@@ -361,7 +395,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/generate-drafts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, count: 10, hint: gachaHint }),
+        body: JSON.stringify({ count: 10, hint: gachaHint }),
       })
       const data = await res.json()
       if (!res.ok) {
@@ -401,7 +435,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/post-draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, draft, headline: card.headline, kind: card.kind, imageUrl: edit.imageHistory[edit.imageIdx] ?? card.imageUrl, sourceLink: edit.sourceLink || card.sourceLink, sourceTitle: edit.sourceSnippet || card.sourceSnippet, resolutionDays: edit.resolutionDays }),
+        body: JSON.stringify({ draft, headline: card.headline, kind: card.kind, imageUrl: edit.imageHistory[edit.imageIdx] ?? card.imageUrl, sourceLink: edit.sourceLink || card.sourceLink, sourceTitle: edit.sourceSnippet || card.sourceSnippet, resolutionDays: edit.resolutionDays }),
       })
       const data = await res.json()
       setGachaPostResults(prev => ({ ...prev, [idx]: data }))
@@ -424,7 +458,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/gacha-next-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, title: edit.title, category: card.draft?.category, kind: card.kind, trendLink: edit.sourceLink || card.sourceLink }),
+        body: JSON.stringify({ title: edit.title, category: card.draft?.category, kind: card.kind, trendLink: edit.sourceLink || card.sourceLink }),
       })
       const data = await res.json()
       setGachaEdits(prev => prev.map((ed, i) => {
@@ -444,7 +478,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/gacha-next-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: pdcaPassword, mode: 'snippet', url: edit.sourceLink }),
+        body: JSON.stringify({ mode: 'snippet', url: edit.sourceLink }),
       })
       const data = await res.json()
       if (data.snippet) {
@@ -478,7 +512,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/batch-add-images', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+        body: JSON.stringify({}),
       })
       const data = await res.json()
       setBatchImageResult(data)
@@ -501,7 +535,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/gacha-next-image', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, mode: 'snippet', url }),
+        body: JSON.stringify({ mode: 'snippet', url }),
       })
       const data = await res.json()
       if (data.snippet) setUrlSnippet(data.snippet)
@@ -527,7 +561,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/find-source-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, title: editForm.title }),
+        body: JSON.stringify({ title: editForm.title }),
       })
       const data = await res.json()
       const urls: string[] = data.urls ?? []
@@ -556,7 +590,7 @@ export default function Admin() {
       const res = await fetch('/api/admin/fill-source-urls', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, includeEmpty }),
+        body: JSON.stringify({ includeEmpty }),
       })
       const data = await res.json()
       setFillUrlResult(data)
@@ -567,14 +601,16 @@ export default function Admin() {
     setFillUrlLoading(false)
   }
 
-  async function handleUpdateConfig() { await supabase.from('site_config').update(siteConfig).eq('id', siteConfig.id); alert('保存完了'); }
+  async function handleUpdateConfig() {
+    if (await mutate('updateConfig', { id: siteConfig.id, config: siteConfig }, '保存')) alert('保存完了')
+  }
 
   async function handleBulkSakura() {
     if (!confirm('投票数0の問い全件にサクラ投票（各150pt）を即時適用します。よろしいですか？')) return
     const res = await fetch('/api/admin/bulk-sakura', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ adminPassword: ADMIN_PASSWORD }),
+      body: JSON.stringify({}),
     })
     const data = await res.json()
     if (data.ok) {
@@ -585,23 +621,33 @@ export default function Admin() {
     }
   }
 
-  async function handleUpdateCategory(id: number, updates: any) { await supabase.from('categories').update(updates).eq('id', id); fetchData(); }
-  async function handleAddCategory() { if (!newCategory.name) return; await supabase.from('categories').insert([newCategory]); setNewCategory({ name: '', icon: '', display_order: 0 }); fetchData(); }
+  async function handleUpdateCategory(id: number, updates: any) { await mutate('updateCategory', { id, category: updates }, 'カテゴリ更新') }
+  async function handleAddCategory() {
+    if (!newCategory.name) return
+    if (await mutate('createCategory', { category: newCategory }, 'カテゴリ追加')) setNewCategory({ name: '', icon: '', display_order: 0 })
+  }
 
   async function uploadImage(e: any, isEdit: boolean) {
-    setUploading(true); const file = e.target.files[0]; const fileName = `${Math.random()}.${file.name.split('.').pop()}`;
-    const { error } = await supabase.storage.from('market-images').upload(fileName, file);
-    if (!error) {
-      const { data: { publicUrl } } = supabase.storage.from('market-images').getPublicUrl(fileName);
-      if (isEdit) setEditForm({ ...editForm, image_url: publicUrl }); else setNewMarket({ ...newMarket, image_url: publicUrl });
+    const file: File | undefined = e.target.files[0]
+    if (!file) return
+    setUploading(true)
+    try {
+      const { path, token, publicUrl } = await adminData('createImageUpload', { extension: file.name.split('.').pop() })
+      const { error } = await supabase.storage.from('market-images').uploadToSignedUrl(path, token, file)
+      if (error) throw error
+      if (isEdit) setEditForm((f: any) => ({ ...f, image_url: publicUrl }))
+      else setNewMarket(m => ({ ...m, image_url: publicUrl }))
+    } catch (err) {
+      alert('画像アップロードエラー: ' + (err instanceof Error ? err.message : String(err)))
     }
-    setUploading(false);
+    setUploading(false)
   }
 
   async function handleCreateMarket() {
-    const optArray = newMarket.options.split(',').map(s => s.trim());
-    const { error } = await supabase.rpc('create_market_with_options', { title_input: newMarket.title, category_input: newMarket.category, end_date_input: new Date(newMarket.end_date).toISOString(), description_input: newMarket.description, image_url_input: newMarket.image_url, options_input: optArray });
-    if (!error) { alert('作成完了'); fetchData(); }
+    if (!newMarket.end_date) { alert('締切を入力してください'); return }
+    const { options, ...market } = newMarket
+    const params = { market: { ...market, end_date: new Date(market.end_date).toISOString() }, options: options.split(',') }
+    if (await mutate('createMarket', params, '作成')) alert('作成完了')
   }
 
   async function handleUpdateMarket() {
@@ -619,16 +665,11 @@ export default function Admin() {
     } else {
       updateData.resolution_date = null
     }
-    await supabase.from('markets').update(updateData).eq('id', editingId);
-
-    for (const opt of editForm.market_options) { 
-      await supabase.from('market_options').update({ name: opt.name }).eq('id', opt.id) 
-    }
-    if (newOptionName.trim()) { 
-      await supabase.from('market_options').insert([{ market_id: editingId, name: newOptionName.trim(), pool: 0 }]); 
-      setNewOptionName(''); 
-    }
-    setEditingId(null); fetchData(); alert('更新完了');
+    const options = editForm.market_options.map((o: any) => ({ id: o.id, name: o.name }))
+    if (!await mutate('updateMarket', { id: editingId, market: updateData, options, newOption: newOptionName }, '更新')) return
+    setNewOptionName('')
+    setEditingId(null)
+    alert('更新完了')
   }
 
   const s: any = {
@@ -922,7 +963,7 @@ export default function Admin() {
                       setRefreshImageLoading(true)
                       try {
                         const market = markets.find((m: any) => m.id === editingId)
-                        const res = await fetch('/api/admin/gacha-next-image', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, title: editForm.title, category: editForm.category, kind: 'general', trendLink: editForm.source_url, excludeUrls: imageCandidates.filter(Boolean) }) })
+                        const res = await fetch('/api/admin/gacha-next-image', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ title: editForm.title, category: editForm.category, kind: 'general', trendLink: editForm.source_url, excludeUrls: imageCandidates.filter(Boolean) }) })
                         const data = await res.json()
                         if (data.imageUrl) {
                           const next = [...imageCandidates, data.imageUrl]
@@ -966,7 +1007,7 @@ export default function Admin() {
                         const res = await fetch('/api/admin/sakura-vote', {
                           method: 'POST',
                           headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ adminPassword: ADMIN_PASSWORD, marketId: editingId, totalAmount: 150 }),
+                          body: JSON.stringify({ marketId: editingId, totalAmount: 150 }),
                         })
                         const data = await res.json()
                         if (data.ok) {
@@ -993,7 +1034,7 @@ export default function Admin() {
             <div key={c.id} style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
               <input type="number" defaultValue={c.display_order} onBlur={e => handleUpdateCategory(c.id, { display_order: Number(e.target.value) })} style={{ width: '60px' }} />
               <input defaultValue={c.name} onBlur={e => handleUpdateCategory(c.id, { name: e.target.value })} style={s.inp} />
-              <button onClick={() => supabase.from('categories').delete().eq('id', c.id).then(()=>fetchData())} style={{color:'red', border:'none', background:'none'}}>✕</button>
+              <button onClick={() => mutate('deleteCategory', { id: c.id }, 'カテゴリ削除')} style={{color:'red', border:'none', background:'none'}}>✕</button>
             </div>
           ))}
           <input placeholder="新規カテゴリ名" value={newCategory.name} onChange={e => setNewCategory({...newCategory, name: e.target.value})} style={s.inp} />
@@ -1009,9 +1050,9 @@ export default function Admin() {
               <tr key={u.id} style={{ borderBottom: '1px solid #eee' }}>
                 <td style={{padding:'10px'}}>{u.username || '匿名'}</td>
                 <td style={{ fontSize: '11px', color: '#64748b' }}>{Object.keys(userEmails).length === 0 ? '読込中…' : (userEmails[u.id] || '未登録')}</td>
-                <td><input type="number" defaultValue={u.point_balance} onBlur={e => supabase.from('profiles').update({ point_balance: Number(e.target.value) }).eq('id', u.id).then(()=>fetchData())} style={{ width: '80px' }} /></td>
-                <td><button onClick={() => supabase.from('profiles').update({ is_hidden_from_ranking: !u.is_hidden_from_ranking }).eq('id', u.id).then(()=>fetchData())}>{u.is_hidden_from_ranking ? '隠し中' : '表示中'}</button></td>
-                <td><button onClick={() => { if(confirm('削除？')) supabase.from('profiles').delete().eq('id', u.id).then(()=>fetchData()) }} style={{ color: 'red', border:'none', background:'none' }}>削除</button></td>
+                <td><input type="number" defaultValue={u.point_balance} onBlur={e => { if (e.target.value !== '' && Number(e.target.value) !== u.point_balance) mutate('updateProfile', { id: u.id, profile: { point_balance: Number(e.target.value) } }, 'ポイント変更') }} style={{ width: '80px' }} /></td>
+                <td><button onClick={() => mutate('updateProfile', { id: u.id, profile: { is_hidden_from_ranking: !u.is_hidden_from_ranking } }, 'ランキング表示変更')}>{u.is_hidden_from_ranking ? '隠し中' : '表示中'}</button></td>
+                <td><button onClick={() => { if(confirm('削除？')) mutate('deleteProfile', { id: u.id }, '削除') }} style={{ color: 'red', border:'none', background:'none' }}>削除</button></td>
               </tr>
             ))}
           </tbody>
@@ -1025,10 +1066,6 @@ export default function Admin() {
             ボタンを押すと最新ニュース・Xトレンドから<strong>10問の候補</strong>を生成。気に入った問いを選び、編集してX投稿できます。
           </p>
           <div style={{ display: 'flex', gap: '8px', marginBottom: '8px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-            <div style={{ flex: 1, minWidth: '160px' }}>
-              <label style={{ fontSize: '11px', color: '#666', display: 'block', marginBottom: '2px' }}>管理パスワード</label>
-              <input type="password" value={pdcaPassword} onChange={e => setPdcaPassword(e.target.value)} placeholder="yosoru_admin" style={s.inp} />
-            </div>
             <button
               onClick={handleTestAi}
               disabled={aiTestLoading}
@@ -1261,10 +1298,6 @@ export default function Admin() {
           <div style={{ padding: '16px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '10px', marginBottom: '20px' }}>
             <strong style={{ fontSize: '14px' }}>手動で今すぐ投稿</strong>
             <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 12px' }}>確認なしで即投稿されます。画像は後で「🖼 画像なし問いに一括追加」で補完できます。</p>
-            <div style={{ marginBottom: '12px' }}>
-              <label style={{ fontSize: '12px', color: '#666', display: 'block', marginBottom: '4px' }}>管理パスワード</label>
-              <input type="password" value={pdcaPassword} onChange={e => setPdcaPassword(e.target.value)} placeholder="yosoru_admin" style={{ ...s.inp, marginBottom: 0 }} />
-            </div>
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <button onClick={handleRunHourly} disabled={pdcaRunning}
                 style={{ ...s.btn, background: pdcaRunning ? '#9ca3af' : '#7c3aed', flex: 1 }}>
@@ -1284,7 +1317,7 @@ export default function Admin() {
                     const res = await fetch('/api/admin/trigger-x-reply', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ adminPassword: pdcaPassword || ADMIN_PASSWORD }),
+                      body: JSON.stringify({}),
                     })
                     setPdcaResult(await res.json())
                   } catch (e) { setPdcaResult({ error: e instanceof Error ? e.message : String(e) }) }
@@ -1322,7 +1355,7 @@ export default function Admin() {
                   const res = await fetch('/api/admin/auto-resolve', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ adminPassword: pdcaPassword || ADMIN_PASSWORD }),
+                    body: JSON.stringify({}),
                   })
                   const data = await res.json()
                   setPdcaResult(data)
@@ -1362,7 +1395,7 @@ export default function Admin() {
                       const res = await fetch('/api/admin/x-marketing', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ adminPassword: pdcaPassword || ADMIN_PASSWORD, type }),
+                        body: JSON.stringify({ type }),
                       })
                       setPdcaResult(await res.json())
                     } catch (e) { setPdcaResult({ error: e instanceof Error ? e.message : String(e) }) }

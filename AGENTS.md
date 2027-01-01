@@ -26,6 +26,7 @@ See `pdca.env.example` for the full list. The following secrets are registered i
 - `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase project (also needed in `.env.local` for Next.js client-side)
 - `SUPABASE_SERVICE_ROLE_KEY` — for backend/cron operations
 - `CRON_SECRET` — authenticates cron API calls
+- `ADMIN_PASSWORD` — admin page login, 16+ characters (not registered yet; server-side only, never `NEXT_PUBLIC_`)
 
 Additional optional vars:
 - `ANTHROPIC_API_KEY` — AI question generation (PDCA)
@@ -45,4 +46,5 @@ echo "CRON_SECRET=$CRON_SECRET" >> .env.local
 - `next lint` is deprecated in Next.js 16+ but works fine on the current version (15.x). The warnings about `<img>` vs `<Image />` are non-blocking.
 - The build output is in `.next/` — this directory is gitignored.
 - No test framework is configured in this repo (no Jest, Vitest, etc.). Validation is done via lint + build + manual testing.
-- The admin password is hardcoded as `yosoru_admin` in `pages/admin.tsx`.
+- Admin auth is server-side (`lib/adminAuth.ts`): `ADMIN_PASSWORD` (16+ chars) must be set or every admin API stays closed. Login sets a signed HttpOnly cookie. Every handler in `pages/api/admin/` must start with `requireAdmin(req, res)`.
+- The browser must never write to admin-managed tables directly. Add an action to `pages/api/admin/data.ts` instead. DB permissions are defined in `supabase/sql/security_lockdown.sql`.
