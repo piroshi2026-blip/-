@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
-import { AiRanking } from '../components/AiRanking'
+import { Ranking } from '../components/Ranking'
 import { ForecastPanel } from '../components/ForecastPanel'
 import { JudgmentBox } from '../components/JudgmentBox'
 import { answersOf, judgePlan } from '../lib/judge/rules'
@@ -318,19 +318,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
       {activeTab === 'ranking' && (
         <div>
           <h2 style={{textAlign:'center', fontSize:'20px', fontWeight:'900', margin:'10px 0 15px', background:'linear-gradient(135deg, #d97706, #f59e0b)', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent'}}>🏆 予想師ランキング</h2>
-          <div style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background:'#fff' }}>
-          {ranking.map((u, i) => (
-            <div key={u.id} style={{ display: 'flex', alignItems: 'center', padding: i < 3 ? '18px 16px' : '12px 16px', borderBottom: '1px solid #f1f5f9', background: i === 0 ? 'linear-gradient(135deg, #fffbeb, #fef3c7)' : i === 1 ? '#fefce8' : i === 2 ? '#fffbf0' : u.id === profile?.id ? '#eff6ff' : '#fff' }}>
-              <div style={{ width: '45px', fontSize: i < 3 ? '28px' : '16px', textAlign: 'center', fontWeight:'bold', color: i >= 3 ? '#94a3b8' : undefined }}>{i === 0 ? '👑' : i === 1 ? '🥈' : i === 2 ? '🥉' : `${i + 1}`}</div>
-              <div style={{ flex: 1, marginLeft: '10px' }}>
-                <strong style={{fontSize: i < 3 ? '15px' : '13px'}}>{u.username || '名無しさん'}</strong>
-                {u.id === profile?.id && <span style={{fontSize:'10px', marginLeft:'5px', color:'#3b82f6', fontWeight:'bold'}}>(あなた)</span>}
-              </div>
-              <div style={{ fontWeight: '900', fontSize: i < 3 ? '16px' : '14px', color: i === 0 ? '#d97706' : i === 1 ? '#6b7280' : i === 2 ? '#92400e' : '#475569' }}>{u.point_balance.toLocaleString()} <span style={{fontSize:'11px', fontWeight:'normal'}}>pt</span></div>
-            </div>
-          ))}
-          </div>
-          <AiRanking />
+          <Ranking users={ranking} myId={profile?.id} />
         </div>
       )}
 
@@ -407,7 +395,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
             <h3 style={{borderBottom:'3px solid #3b82f6', paddingBottom:'8px', marginTop:0, fontWeight:'900'}}>📖 ヨソるの遊び方</h3>
             <p>1. 未来に起こる出来事を予想し、自分の信じる答えにポイントをヨソ（ベット）ります。</p>
             <p>2. 予想が的中すると、外れた人のポイントを含めたプールから、オッズに応じて配当ポイントを獲得できます。</p>
-            <p>3. 「🤖 AI100人」は、性格の違うAIたちによる予想です。実際の人の票とは分けて表示し、ポイントの配当にも含めません。</p>
+            <p>3. 「🤖 AI有識者」は、12の分野の専門家をAIが演じる架空の人物です。実際の人の票とは分けて表示し、みなさんの配当には含めません。ランキングには「AI」の印をつけて参加します。</p>
             <p>4. 結果は、公式発表や報道で確かめて「✅ 確定結果」として発表します。結果が出るのが先の問いは、締切時に「🤖 AI判定」で精算し、後日「📣 答え合わせ」をします。正解のない問いや、結果を確かめられない問いは、使ったポイントを返却します。</p>
             <p>5. ポイントは無料のゲーム内通貨であり、現実の金銭で購入したり換金したりすることはできません。</p>
           </section>

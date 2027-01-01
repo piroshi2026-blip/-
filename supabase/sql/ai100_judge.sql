@@ -1,4 +1,4 @@
--- AI100人の予想と、結果の自動判定に必要なテーブル・関数。
+-- AI有識者の予想と、結果の自動判定に必要なテーブル・関数。
 -- Supabase SQL Editor で実行する。何度実行しても同じ結果になる。既存のデータは変更しない。
 begin;
 
@@ -76,8 +76,9 @@ $$;
 revoke execute on function public.human_votes() from public;
 grant  execute on function public.human_votes() to anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- AI予想師10人の成績
+-- ---------------------------------------------------------------- AI有識者の成績
 -- 数えるのは本当の結果が出た問いだけ。AI判定（AIの見立て）は的中に数えない。
+-- points は全員1000ptから始め、1問に100ptずつ賭けたとみなして、有識者どうしで分け合う。人のポイントには影響しない。
 create or replace view public.ai_records as
 with truth as (
   select m.id as market_id,
@@ -95,14 +96,19 @@ with truth as (
     where market_id = m.id and status = 'published' and kind <> 'confirmed' limit 1
   ) j on true
   where m.is_resolved
+), pools as (
+  select t.market_id, count(*) as voters,
+         count(*) filter (where v.option_id = t.option_id or v.option_id = any (t.extra_option_ids)) as winners
+  from truth t join public.ai_votes v on v.market_id = t.market_id group by t.market_id
 ), scored as (
-  select v.persona_key, (v.option_id = t.option_id or v.option_id = any (t.extra_option_ids)) as hit,
+  select v.persona_key, p.voters, p.winners, (v.option_id = t.option_id or v.option_id = any (t.extra_option_ids)) as hit,
          row_number() over (partition by v.persona_key order by t.decided_at desc, v.market_id desc) as rn
-  from public.ai_votes v join truth t on t.market_id = v.market_id
-  where v.is_main and t.option_id is not null
+  from public.ai_votes v join truth t on t.market_id = v.market_id join pools p on p.market_id = v.market_id
+  where t.option_id is not null
 )
 select persona_key, count(*) as total, count(*) filter (where hit) as hits,
-       coalesce(min(rn) filter (where not hit) - 1, count(*)) as streak
+       coalesce(min(rn) filter (where not hit) - 1, count(*)) as streak,
+       1000 + coalesce(sum(case when winners = 0 then 0 when hit then round(100.0 * voters / winners) - 100 else -100 end), 0)::bigint as points
 from scored group by persona_key;
 revoke all on public.ai_records from anon, authenticated;
 grant select on public.ai_records to anon, authenticated, service_role;

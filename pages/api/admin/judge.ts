@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import { requireAdmin } from '../../../lib/adminAuth'
-import { castPendingAiVotes } from '../../../lib/ai100/vote'
+import { monthlyLimitUsd, spentThisMonthUsd } from '../../../lib/ai/budget'
+import { castPendingVotes } from '../../../lib/experts/vote'
 import { publishJudgment, runJudge } from '../../../lib/judge/judge'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
 
@@ -22,7 +23,7 @@ const actions: Record<string, (body: Record<string, any>) => Promise<unknown>> =
       .eq('status', 'proposed')
       .order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
-    return { mode: process.env.JUDGE_MODE === 'auto' ? 'auto' : 'manual', proposals: data }
+    return { mode: process.env.JUDGE_MODE === 'auto' ? 'auto' : 'manual', proposals: data, spentUsd: await spentThisMonthUsd(), limitUsd: monthlyLimitUsd() }
   },
   /** 問い管理から判定を始める。案がなければ、中身が空の案を作る（種類と正解は画面で選ぶ） */
   async open({ marketId }) {
@@ -38,7 +39,7 @@ const actions: Record<string, (body: Record<string, any>) => Promise<unknown>> =
     if (created.error) throw new Error(created.error.message)
   },
   run: () => runJudge(3),
-  vote: () => castPendingAiVotes(3),
+  vote: () => castPendingVotes(3),
   async approve({ id, kind, optionIds, summary }) {
     if (!KINDS.includes(kind)) throw new Error('判定の種類が不正です')
     const hasAnswer = kind === 'confirmed' || kind === 'ai_verdict'

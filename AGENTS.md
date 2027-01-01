@@ -19,7 +19,7 @@ This is **ヨソる (Yosoru)** — a Japanese prediction market platform built w
 - Supabase client in `lib/supabaseClient.ts` gracefully handles missing config — the app renders a setup prompt page when `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are not set.
 - API routes live under `pages/api/`. Cron endpoints require `CRON_SECRET` header auth (see `lib/pdca/cronGuard.ts`).
 - PDCA automation code is in `lib/pdca/`.
-- AI voters ("AI100人": 10 named "AI予想師" + 90 crowd "AI市民"; ages, work status and the Tokyo-area share follow Japanese statistics, see `personas.ts`) are in `lib/ai100/`. AI votes and human votes are always shown separately, never summed, never mixed into `pool`, and always labelled as AI. Never add fake human votes.
+- AI voters ("AI有識者": 12 fictional experts, one per field) are in `lib/experts/`. They join the ranking with an "AI" badge and virtual points from the `ai_records` view. AI votes and human votes are always shown separately, never summed, never mixed into `pool`, and always labelled as AI. Never add fake human votes.
 - Admins settle questions only from the "⚖️ 判定" tab (`/api/admin/judge`); never call `resolve_market` directly, or the reason and the X post are skipped.
 - A question can have several correct options: `option_id` + `extra_option_ids` (use `answersOf()`). Everyone who picked any of them gets the same rate (total pool / sum of winning pools).
 - Result judging is in `lib/judge/`. `rules.ts` holds the pure rules (a confirmed result needs 2+ independent sites). Judgments are stored as proposals; `publish_judgment()` in `supabase/sql/ai100_judge.sql` is the only path that publishes one and pays or refunds points.
@@ -37,7 +37,7 @@ Additional optional vars:
 - `ANTHROPIC_API_KEY` — AI question generation (PDCA)
 - `TWITTER_API_KEY` / `TWITTER_API_SECRET` / `TWITTER_ACCESS_TOKEN` / `TWITTER_ACCESS_SECRET` — X auto-posting
 - `JUDGE_MODE=auto` — publish AI judgments without admin approval (default: approval required)
-- `AI100_MODEL` — model for AI votes and judging; `PDCA_DAILY_MARKETS` — new questions per day (default 2)
+- `AI_MONTHLY_USD` — monthly cap for AI votes and judging (default 5; spend is logged in `pdca_runs` as `ai_cost`, see `lib/ai/budget.ts`); `PDCA_DAILY_MARKETS` — new questions per day (default 2)
 - `DISABLE_X_POST=true` — disables X auto-posting when set
 
 **Important**: `NEXT_PUBLIC_*` vars must be in `.env.local` for Next.js to expose them client-side. On new sessions, create `.env.local` from the injected env vars:

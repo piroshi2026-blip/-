@@ -17,7 +17,7 @@ export type PublicJudgment = {
   published_at: string
 }
 export type AiVoice = { persona_key: string; is_main: boolean; option_id: number; reason: string }
-export type AiRecord = { persona_key: string; total: number; hits: number; streak: number }
+export type AiRecord = { persona_key: string; total: number; hits: number; streak: number; points: number }
 /** 問いID → 選択肢ID → 投票した人数 */
 export type HumanVotes = Record<string, Record<string, number>>
 
@@ -51,6 +51,6 @@ export async function loadAiVoices(marketId: number): Promise<AiVoice[]> {
 }
 
 export async function loadAiRecords(): Promise<AiRecord[]> {
-  const { data } = await supabase.from('ai_records').select('persona_key, total, hits, streak')
-  return ((data ?? []) as AiRecord[]).map(r => ({ ...r, total: Number(r.total), hits: Number(r.hits), streak: Number(r.streak) }))
+  const { data } = await supabase.from('ai_records').select('persona_key, total, hits, streak, points')
+  return ((data ?? []) as AiRecord[]).map(r => ({ ...r, total: Number(r.total), hits: Number(r.hits), streak: Number(r.streak), points: Number(r.points) }))
 }
