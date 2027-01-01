@@ -31,6 +31,6 @@ begin
 end;
 $$;
 
--- anon（管理画面）・service_role（PDCA自動）の両方に実行権限を付与
-grant execute on function public.create_market_with_options
-  to anon, authenticated, service_role;
+-- 実行できるのはサーバー（service_role）だけ。管理画面も /api/admin/data 経由で呼ぶ。
+revoke execute on function public.create_market_with_options from public, anon, authenticated;
+grant execute on function public.create_market_with_options to service_role;

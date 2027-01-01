@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import Anthropic from '@anthropic-ai/sdk'
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 const DRAFT_SYSTEM = `あなたは予測市場アプリの編集長です。JSONオブジェクトのみ返す。コードブロック・余計な説明は不要。
 出力キー: title（60文字以内）, description（1〜2文）, category（利用可能な一覧から完全一致）, options（3つ・各15文字以内・体言止め）, endDays（3〜14の整数）`
@@ -12,10 +11,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword } = req.body as { adminPassword?: string }
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim()
   const openaiKey = process.env.OPENAI_API_KEY?.trim()

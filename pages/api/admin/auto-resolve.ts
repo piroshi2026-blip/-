@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 /**
  * アンケート型の問い（auto_resolve=true）で締切を過ぎたものを自動判定する。
@@ -13,10 +12,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword } = req.body as { adminPassword?: string }
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   const sb = getServiceSupabase()
 

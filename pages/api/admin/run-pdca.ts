@@ -1,10 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import { executePdcaSlot } from '../../../lib/pdca/executeSlot'
 import { createQuickMarket } from '../../../lib/pdca/quickMarket'
 
 export const maxDuration = 60
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -12,16 +11,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, slot, date, mode } = req.body as {
-    adminPassword?: string
+  const { slot, date, mode } = req.body as {
     slot?: unknown
     date?: string
     mode?: string
   }
 
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   try {
     if (mode === 'quick' || mode === 'hourly') {

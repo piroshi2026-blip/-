@@ -1,10 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import { fetchMarketImage } from '../../../lib/pdca/fetchImage'
 import type { DraftMarket } from '../../../lib/pdca/draftMarket'
 
 export const maxDuration = 15
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 async function fetchOgpDescription(url: string): Promise<string | null> {
   const controller = new AbortController()
@@ -32,8 +31,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, mode, title, category, kind, trendLink, url, excludeUrls } = req.body as {
-    adminPassword?: string
+  const { mode, title, category, kind, trendLink, url, excludeUrls } = req.body as {
     mode?: string
     title?: string
     category?: string
@@ -43,9 +41,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     excludeUrls?: string[]
   }
 
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   if (mode === 'snippet') {
     if (!url) return res.status(400).json({ error: 'url が必要です' })

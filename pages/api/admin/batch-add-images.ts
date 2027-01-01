@@ -1,9 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import Anthropic from '@anthropic-ai/sdk'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
 import { fetchImageViaSearch, fetchWikipediaImage } from '../../../lib/pdca/fetchImage'
-
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 
 /** Claude で全問の Wikipedia 検索ワードを一括生成 */
 async function getSearchTermsBatch(
@@ -44,10 +43,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword } = req.body as { adminPassword?: string }
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  if (!requireAdmin(req, res)) return
 
   const sb = getServiceSupabase()
 

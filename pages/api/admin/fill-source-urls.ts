@@ -1,10 +1,10 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { requireAdmin } from '../../../lib/adminAuth'
 import Parser from 'rss-parser'
 import { getServiceSupabase } from '../../../lib/pdca/supabaseAdmin'
 
 export const maxDuration = 60
 
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'yosoru_admin'
 const rssParser = new Parser({ timeout: 6000 })
 
 async function findArticleUrl(title: string): Promise<{ url: string | null; articleTitle: string | null }> {
@@ -60,10 +60,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const { adminPassword, limit = 15, includeEmpty = false } = req.body as { adminPassword?: string; limit?: number; includeEmpty?: boolean }
-  if (!adminPassword || adminPassword !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'パスワードが違います' })
-  }
+  const { limit = 15, includeEmpty = false } = req.body as { limit?: number; includeEmpty?: boolean }
+  if (!requireAdmin(req, res)) return
 
   const sb = getServiceSupabase()
 
