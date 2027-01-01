@@ -52,4 +52,5 @@ echo "CRON_SECRET=$CRON_SECRET" >> .env.local
 - The build output is in `.next/` — this directory is gitignored.
 - No test framework is configured in this repo (no Jest, Vitest, etc.). Validation is done via lint + build + manual testing.
 - Admin auth is server-side (`lib/adminAuth.ts`): `ADMIN_PASSWORD` (16+ chars) must be set or every admin API stays closed. Login sets a signed HttpOnly cookie. Every handler in `pages/api/admin/` must start with `requireAdmin(req, res)`.
+- `place_bet` (the only write path for bets) is defined in `supabase/sql/security_lockdown.sql`; `resolve_market` uses unqualified table names, so callers need `public` in `search_path`.
 - The browser must never write to admin-managed tables directly. Add an action to `pages/api/admin/data.ts` instead. DB permissions are defined in `supabase/sql/security_lockdown.sql`.

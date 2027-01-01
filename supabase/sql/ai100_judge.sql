@@ -106,7 +106,8 @@ grant select on public.ai_records to anon, authenticated, service_role;
 -- ---------------------------------------------------------------- 判定の公開とポイント精算（まとめて1回で成立する）
 create or replace function public.publish_judgment(judgment_id_input bigint)
 returns void
-language plpgsql security definer set search_path = ''
+-- resolve_market が表の名前を schema なしで書いているため、public を探せるようにしておく
+language plpgsql security definer set search_path = public, pg_temp
 as $$
 declare
   j public.market_judgments%rowtype;
