@@ -1,5 +1,5 @@
 import type { PublicJudgment } from '../lib/publicForecast'
-import type { JudgmentKind } from '../lib/judge/rules'
+import { isMajorityRule, type JudgmentKind } from '../lib/judge/rules'
 
 type Option = { id: number; name: string }
 
@@ -11,14 +11,16 @@ const LOOK: Record<JudgmentKind, { label: string; note: string; color: string; b
 }
 
 /** 判定とその理由。judgments は古い順（答え合わせがあれば最後） */
-export function JudgmentBox({ judgments, options }: { judgments: PublicJudgment[]; options: Option[] }) {
+export function JudgmentBox({ judgments, options, description }: { judgments: PublicJudgment[]; options: Option[]; description?: string | null }) {
+  const byMajority = isMajorityRule(description)
   const nameOf = (id: number | null) => options.find(o => o.id === id)?.name ?? ''
   const verdict = judgments.find(j => j.kind === 'ai_verdict')
   const answered = judgments.some(j => j.is_followup)
   return (
     <>
       {judgments.map(j => {
-        const look = LOOK[j.kind]
+        const majority = byMajority && j.kind === 'confirmed'
+        const look = majority ? { ...LOOK.confirmed, label: '🗳️ 最多票で決定', note: '予告どおり、最も多く選ばれた答えを正解としました' } : LOOK[j.kind]
         const label = j.is_followup ? '📣 答え合わせ（確定結果）' : look.label
         return (
           <div key={j.id} style={{ background: look.bg, border: `1px solid ${look.border}`, borderRadius: '12px', padding: '12px', marginBottom: '10px' }}>
@@ -40,7 +42,7 @@ export function JudgmentBox({ judgments, options }: { judgments: PublicJudgment[
                 ))}
               </ul>
             )}
-            <div style={{ fontSize: '10px', color: '#64748b', marginTop: '8px' }}>{j.kind === 'ai_verdict' && answered ? '締切の時点でのAIの見立てです' : look.note}{j.kind !== 'undeterminable' && '。理由はAIがまとめています'}。</div>
+            <div style={{ fontSize: '10px', color: '#64748b', marginTop: '8px' }}>{j.kind === 'ai_verdict' && answered ? '締切の時点でのAIの見立てです' : look.note}{j.kind !== 'undeterminable' && !majority && '。理由はAIがまとめています'}。</div>
           </div>
         )
       })}

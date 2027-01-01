@@ -255,7 +255,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
               </div>
 
               <div style={{padding:'10px 12px'}}>
-                <JudgmentBox judgments={marketJudgments} options={m.market_options} />
+                <JudgmentBox judgments={marketJudgments} options={m.market_options} description={m.description} />
                 <ForecastPanel marketId={m.id} options={m.market_options} ai={ai} human={voters} answerId={marketJudgments[marketJudgments.length - 1]?.option_id ?? m.result_option_id} />
                 {active && ai && <div style={{fontSize:'11px', color:'#475569', lineHeight:1.6, marginBottom:'8px'}}>{PLAN_TEXT[judgePlan(m, ai.question_type)]}</div>}
 

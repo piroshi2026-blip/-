@@ -24,6 +24,31 @@ export function judgePlan(m: MarketDates, type: QuestionType): JudgePlan {
   return wait > LONG_WAIT_DAYS * DAY ? 'ai_then_fact' : 'fact'
 }
 
+/** 「最多のものを正解とします」のように、票の数で正解を決めると予告している問いか */
+export function isMajorityRule(description?: string | null): boolean {
+  return /(最多|最も[^。\n]{0,8}多|一番多)[^。\n]*(正解|正答)/.test(description ?? '')
+}
+
+/**
+ * 最多の選択肢を選ぶ。選んだ人の数で比べ、並んだら賭けたポイントの合計で比べる。
+ * それでも並んだら決められないので null。
+ */
+export function pickMajority(bets: { user_id: string; market_option_id: number; amount: number }[]): { optionId: number; people: number; tiedOnPeople: boolean } | null {
+  const tally = new Map<number, { users: Set<string>; points: number }>()
+  for (const b of bets) {
+    const t = tally.get(b.market_option_id) ?? { users: new Set<string>(), points: 0 }
+    t.users.add(b.user_id)
+    t.points += b.amount
+    tally.set(b.market_option_id, t)
+  }
+  const ranked = [...tally].sort(([, a], [, b]) => b.users.size - a.users.size || b.points - a.points)
+  const [top, second] = ranked
+  if (!top) return null
+  const tiedOnPeople = second?.[1].users.size === top[1].users.size
+  if (tiedOnPeople && second[1].points === top[1].points) return null
+  return { optionId: top[0], people: top[1].users.size, tiedOnPeople }
+}
+
 /** 最初の判定を始める日時 */
 export function judgeStartsAt(m: MarketDates, type: QuestionType): Date {
   return judgePlan(m, type) === 'fact' ? resolutionDate(m) : new Date(m.end_date)

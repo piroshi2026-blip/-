@@ -1,6 +1,6 @@
 import { askJson, research, type Source } from '../ai/claude'
 import { getServiceSupabase } from '../pdca/supabaseAdmin'
-import { decide, judgePlan, judgeStartsAt, resolutionDate, type Decision, type JudgmentKind, type QuestionType } from './rules'
+import { decide, isMajorityRule, judgePlan, pickMajority, judgeStartsAt, resolutionDate, type Decision, type JudgmentKind, type QuestionType } from './rules'
 
 type Option = { id: number; name: string }
 type Market = {
@@ -129,10 +129,32 @@ async function insertJudgment(row: Record<string, unknown>): Promise<number> {
 
 export type JudgeResult = { marketId: number; title: string; result: string }
 
+/** 票の数で正解を決めると予告していた問い。AIは使わず、人の票だけを数える */
+async function judgeByMajority(m: Market): Promise<JudgeResult> {
+  const { data, error } = await getServiceSupabase().from('bets').select('user_id, market_option_id, amount').eq('market_id', m.id)
+  if (error) throw new Error(error.message)
+  const top = pickMajority(data)
+  const name = m.market_options.find(o => o.id === top?.optionId)?.name
+  const kind: JudgmentKind = top && name ? 'confirmed' : 'undeterminable'
+  const id = await insertJudgment({
+    market_id: m.id,
+    kind,
+    status: 'proposed',
+    option_id: top && name ? top.optionId : null,
+    summary: !top || !name
+      ? '最多の選択肢を正解とする問いでしたが、人数もポイントも並び、1つに決まりませんでした。'
+      : top.tiedOnPeople
+        ? `選んだ人の数は${top.people}人で並びましたが、賭けられたポイントの合計がいちばん多かった「${name}」が最多となりました。`
+        : `いちばん多い${top.people}人が「${name}」を選びました。`,
+  })
+  return { marketId: m.id, title: m.title, result: await publishIfAuto(id, kind) }
+}
+
 /** 締切後の最初の判定 */
 async function judgeMarket(m: Market, attempts: number): Promise<JudgeResult> {
   const done = (result: string) => ({ marketId: m.id, title: m.title, result })
   const now = new Date()
+  if (isMajorityRule(m.description)) return judgeByMajority(m)
   const type = m.ai_market_summary?.question_type ?? (await classify(m))
 
   if (type === 'opinion') {
@@ -236,6 +258,7 @@ async function findTasks(): Promise<Task[]> {
     if (!voters.get(market.id) && !market.ai_market_summary) return []
     const history = byMarket.get(market.id) ?? []
     if (history.some(j => j.status === 'proposed')) return []
+    if (isMajorityRule(market.description)) return [{ market, attempts: 0 }]
     const last = history[history.length - 1]
     // 判定日を待っているだけの記録（自信度なし）は、調べた回数に数えない
     const attempts = history.filter(j => j.confidence !== null).length
