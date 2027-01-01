@@ -10,7 +10,6 @@ const LONG_WAIT_DAYS = 60
 const RETRY_DAYS = 4
 const MAX_ATTEMPTS = 3
 const MIN_CONFIDENCE = 80
-const MIN_INDEPENDENT_SITES = 2
 
 type MarketDates = { end_date: string; resolution_date?: string | null }
 
@@ -42,7 +41,18 @@ export type Finding = {
   outcome: 'happened' | 'not_yet' | 'unclear'
   optionId: number | null
   confidence: number
-  evidence: { url: string }[]
+  evidence: { url: string; title?: string }[]
+}
+
+/** 「記事名 — 配信サイト名」から記事名だけを取り出す */
+function articleName(title = ''): string {
+  return title.normalize('NFKC').split(/\s+[—–|-]\s+/)[0].replace(/\s/g, '')
+}
+
+/** 運営元も記事も違う根拠が2つあるか。同じ記事が別サイトに転載されたものは、裏が取れたと数えない */
+export function hasIndependentEvidence(evidence: Finding['evidence']): boolean {
+  const items = evidence.map(e => ({ site: siteOf(e.url), name: articleName(e.title) }))
+  return items.some((a, i) => items.slice(i + 1).some(b => a.site !== b.site && (!a.name || a.name !== b.name)))
 }
 
 export type Decision =
@@ -51,11 +61,10 @@ export type Decision =
 
 /**
  * 調査結果から判定を決める。
- * 確定結果にできるのは「結果が出た」とAIが十分な自信で答え、かつ別々のサイト2つ以上の根拠があるときだけ。
+ * 確定結果にできるのは「結果が出た」とAIが十分な自信で答え、かつ別々のサイトの別の記事2つ以上の根拠があるときだけ。
  */
 export function decide(f: Finding, ctx: { plan: 'fact' | 'ai_then_fact'; attempts: number; now: Date; dueAt: Date }): Decision {
-  const sites = new Set(f.evidence.map(e => siteOf(e.url)))
-  if (f.outcome === 'happened' && f.optionId !== null && f.confidence >= MIN_CONFIDENCE && sites.size >= MIN_INDEPENDENT_SITES) {
+  if (f.outcome === 'happened' && f.optionId !== null && f.confidence >= MIN_CONFIDENCE && hasIndependentEvidence(f.evidence)) {
     return { action: 'propose', kind: 'confirmed' }
   }
   if (ctx.plan === 'ai_then_fact' && ctx.now < ctx.dueAt && f.optionId !== null) {
