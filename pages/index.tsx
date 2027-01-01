@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { AiRanking } from '../components/AiRanking'
 import { ForecastPanel } from '../components/ForecastPanel'
 import { JudgmentBox } from '../components/JudgmentBox'
-import { judgePlan } from '../lib/judge/rules'
+import { answersOf, judgePlan } from '../lib/judge/rules'
 import { loadAiSummaries, loadHumanVotes, loadRecentJudgments, type AiSummary, type HumanVotes, type PublicJudgment } from '../lib/publicForecast'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 
@@ -91,7 +91,7 @@ export default function Home() {
   const initUserData = useCallback(async (userId: string) => {
     const { data: p } = await supabase.from('profiles').select('*').eq('id', userId).single()
     if (p) { setProfile(p); setNewUsername(p.username || ''); }
-    const { data: b } = await supabase.from('bets').select('*, markets(title, is_resolved, result_option_id, total_pool, market_options(id, pool)), market_options(name)').eq('user_id', userId).order('created_at', { ascending: false })
+    const { data: b } = await supabase.from('bets').select('*, markets(title, is_resolved, result_option_id, extra_result_option_ids, total_pool, market_options(id, pool)), market_options(name)').eq('user_id', userId).order('created_at', { ascending: false })
     if (b) setMyBets(b)
   }, [])
 
@@ -256,7 +256,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
 
               <div style={{padding:'10px 12px'}}>
                 <JudgmentBox judgments={marketJudgments} options={m.market_options} description={m.description} />
-                <ForecastPanel marketId={m.id} options={m.market_options} ai={ai} human={voters} answerId={marketJudgments[marketJudgments.length - 1]?.option_id ?? m.result_option_id} />
+                <ForecastPanel marketId={m.id} options={m.market_options} ai={ai} human={voters} answerIds={answersOf([...marketJudgments].reverse().find(j => j.option_id !== null) ?? { option_id: m.result_option_id, extra_option_ids: m.extra_result_option_ids })} />
                 {active && ai && <div style={{fontSize:'11px', color:'#475569', lineHeight:1.6, marginBottom:'8px'}}>{PLAN_TEXT[judgePlan(m, ai.question_type)]}</div>}
 
                 {/* 判定基準 */}
@@ -295,7 +295,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
                   )
                 ) : (
                   marketJudgments.length === 0 && <div style={{textAlign:'center', fontSize:'12px', color: m.is_resolved ? '#047857' : '#475569', padding:'8px', background: m.is_resolved ? '#ecfdf5' : '#f1f5f9', borderRadius:'8px', fontWeight: m.is_resolved ? 'bold' : 'normal'}}>
-                    {m.is_resolved ? `正解: ${m.market_options.find((o:any) => o.id === m.result_option_id)?.name || '未設定'}` : '⚖️ 判定中'}
+                    {m.is_resolved ? `正解: ${m.market_options.filter((o:any) => o.id === m.result_option_id || m.extra_result_option_ids?.includes(o.id)).map((o:any) => o.name).join('／') || '未設定'}` : '⚖️ 判定中'}
                   </div>
                 )}
                 {/* シェアボタン */}
@@ -354,13 +354,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
 
             <h3 style={{fontSize:'16px', fontWeight:'800', margin:'0 0 15px'}}>📜 ヨソり履歴</h3>
             {myBets.map(b => {
-              const isWin = b.markets.is_resolved && b.markets.result_option_id === b.market_option_id;
+              const answers = answersOf({ option_id: b.markets.result_option_id, extra_option_ids: b.markets.extra_result_option_ids });
+              const isWin = b.markets.is_resolved && answers.includes(b.market_option_id);
               const isRefunded = b.markets.is_resolved && b.markets.result_option_id === null;
               const pool = b.markets.total_pool || 0;
-              const winOption = b.markets.market_options?.find((o:any) => o.id === b.market_option_id);
-              const winOptionPool = winOption?.pool || 0;
-              const odds = winOptionPool > 0 ? (pool / winOptionPool).toFixed(1) : "0";
-              const payout = isWin ? Math.floor(b.amount * Number(odds)) : 0;
+              const winPool = (b.markets.market_options ?? []).filter((o:any) => answers.includes(o.id)).reduce((sum:number, o:any) => sum + (o.pool || 0), 0);
+              const ratio = winPool > 0 ? pool / winPool : 0;
+              const odds = ratio.toFixed(1);
+              const payout = isWin ? Math.round(b.amount * ratio) : 0;
 
               return (
                 <div key={b.id} style={{padding:'15px', background:'#fff', border:'1px solid #e2e8f0', borderRadius:'16px', marginBottom:'10px', borderLeft: isRefunded ? '6px solid #94a3b8' : isWin ? '6px solid #10b981' : b.markets.is_resolved ? '6px solid #ef4444' : '6px solid #cbd5e1'}}>

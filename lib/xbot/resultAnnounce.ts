@@ -1,7 +1,7 @@
 import { isAutoPostEnabled, postPromotionTweet } from '../pdca/postX'
 import { getPublicBaseUrl } from '../pdca/pdcaHelpers'
 import { getServiceSupabase } from '../pdca/supabaseAdmin'
-import { isMajorityRule, type JudgmentKind } from '../judge/rules'
+import { answersOf, isMajorityRule, type JudgmentKind } from '../judge/rules'
 
 const FRESH_DAYS = 3
 
@@ -10,6 +10,7 @@ type Row = {
   kind: JudgmentKind
   is_followup: boolean
   option_id: number | null
+  extra_option_ids?: number[]
   markets: {
     title: string
     description?: string | null
@@ -24,15 +25,16 @@ const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` 
 export function buildResultTweet(row: Row, baseUrl: string): string {
   const { title, market_options, ai_market_summary: ai } = row.markets
   const name = (id: number | null) => market_options.find(o => o.id === id)?.name ?? ''
+  const answers = answersOf(row)
   const head = row.kind === 'opinion' ? '🗳️【みんなの意見・締切】'
     : row.kind === 'ai_verdict' ? '🤖【AI判定】本当の結果は後日答え合わせ'
       : row.is_followup ? '📣【答え合わせ】'
         : isMajorityRule(row.markets.description) ? '🗳️【最多票で決定】' : '✅【結果確定】'
   const lines = [head, `「${cut(title, 50)}」`, '']
-  if (row.kind !== 'opinion') lines.push(`→ ${cut(name(row.option_id), 24)}`)
+  if (row.kind !== 'opinion') lines.push(`→ ${cut(answers.map(name).join('／'), 24)}`)
   if (ai) {
     if (row.kind === 'confirmed') {
-      const hit = ai.counts[String(row.option_id)] ?? 0
+      const hit = answers.reduce((sum, id) => sum + (ai.counts[String(id)] ?? 0), 0)
       lines.push(`AI${ai.total}人のうち的中は${hit}人${hit < ai.total / 3 ? '。AIの予想は外れました！' : ''}`)
     } else {
       const [topId, n] = Object.entries(ai.counts).sort((a, b) => b[1] - a[1])[0]
@@ -49,7 +51,7 @@ export async function announceNextResult(): Promise<{ tweetId: string | null; te
   const sb = getServiceSupabase()
   const { data, error } = await sb
     .from('market_judgments')
-    .select('id, kind, is_followup, option_id, markets(title, description, market_options(id, name), ai_market_summary(counts, total))')
+    .select('id, kind, is_followup, option_id, extra_option_ids, markets(title, description, market_options(id, name), ai_market_summary(counts, total))')
     .eq('status', 'published')
     .neq('kind', 'undeterminable')
     .is('announced_at', null)

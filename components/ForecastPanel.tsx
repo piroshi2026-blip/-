@@ -25,12 +25,12 @@ function Bar({ value, total, color, unit }: { value: number; total: number; colo
 }
 
 /** AI100人の予想と人の票を、合算せずに並べて見せる */
-export function ForecastPanel({ marketId, options, ai, human, answerId }: {
+export function ForecastPanel({ marketId, options, ai, human, answerIds }: {
   marketId: number
   options: Option[]
   ai?: AiSummary
   human: Record<string, number>
-  answerId?: number | null
+  answerIds: number[]
 }) {
   const [voices, setVoices] = useState<AiVoice[] | null>(null)
   const [open, setOpen] = useState(false)
@@ -57,8 +57,8 @@ export function ForecastPanel({ marketId, options, ai, human, answerId }: {
       )}
       {options.map(o => (
         <div key={o.id} style={{ marginBottom: '8px' }}>
-          <div style={{ fontSize: '12px', lineHeight: 1.4, marginBottom: '2px', color: answerId === o.id ? '#047857' : '#1e293b', fontWeight: answerId === o.id ? 'bold' : 'normal' }}>
-            {answerId === o.id ? '👑 ' : ''}{o.name}
+          <div style={{ fontSize: '12px', lineHeight: 1.4, marginBottom: '2px', color: answerIds.includes(o.id) ? '#047857' : '#1e293b', fontWeight: answerIds.includes(o.id) ? 'bold' : 'normal' }}>
+            {answerIds.includes(o.id) ? '👑 ' : ''}{o.name}
           </div>
           {ai && <Bar value={ai.counts[o.id] ?? 0} total={ai.total} color={AI_COLOR} unit="人" />}
           {voters > 0 && <Bar value={human[o.id] ?? 0} total={voters} color={HUMAN_COLOR} unit="票" />}

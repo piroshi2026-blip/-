@@ -62,10 +62,13 @@ export function siteOf(url: string): string {
   return parts.slice(secondLevel ? -3 : -2).join('.')
 }
 
+/** 正解の選択肢すべて。正解がなければ空 */
+export function answersOf(r: { option_id: number | null; extra_option_ids?: number[] | null }): number[] {
+  return r.option_id === null ? [] : [r.option_id, ...(r.extra_option_ids ?? [])]
+}
+
 export type Finding = {
   outcome: 'happened' | 'not_yet' | 'unclear'
-  /** 実際に起きたことが、2つ以上の選択肢に当てはまる */
-  overlapping?: boolean
   optionId: number | null
   confidence: number
   evidence: { url: string; title?: string }[]
@@ -91,8 +94,6 @@ export type Decision =
  * 確定結果にできるのは「結果が出た」とAIが十分な自信で答え、かつ別々のサイトの別の記事2つ以上の根拠があるときだけ。
  */
 export function decide(f: Finding, ctx: { plan: 'fact' | 'ai_then_fact'; attempts: number; now: Date; dueAt: Date }): Decision {
-  // どれか1つを正解にすると、同じく当たっていた人が損をするので返却する
-  if (f.overlapping && f.outcome !== 'not_yet') return { action: 'propose', kind: 'undeterminable' }
   if (f.outcome === 'happened' && f.optionId !== null && f.confidence >= MIN_CONFIDENCE && hasIndependentEvidence(f.evidence)) {
     return { action: 'propose', kind: 'confirmed' }
   }

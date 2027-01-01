@@ -1,5 +1,5 @@
 import type { PublicJudgment } from '../lib/publicForecast'
-import { isMajorityRule, type JudgmentKind } from '../lib/judge/rules'
+import { answersOf, isMajorityRule, type JudgmentKind } from '../lib/judge/rules'
 
 type Option = { id: number; name: string }
 
@@ -25,10 +25,11 @@ export function JudgmentBox({ judgments, options, description }: { judgments: Pu
         return (
           <div key={j.id} style={{ background: look.bg, border: `1px solid ${look.border}`, borderRadius: '12px', padding: '12px', marginBottom: '10px' }}>
             <div style={{ fontSize: '12px', fontWeight: 'bold', color: look.color }}>{label}</div>
-            {j.option_id !== null && <div style={{ fontSize: '17px', fontWeight: 900, margin: '4px 0' }}>{nameOf(j.option_id)}</div>}
+            {j.option_id !== null && <div style={{ fontSize: '17px', fontWeight: 900, margin: '4px 0' }}>{answersOf(j).map(nameOf).join('／')}</div>}
+            {answersOf(j).length > 1 && <div style={{ fontSize: '11px', color: '#475569' }}>正解が複数ある問いです。どれを選んだ人も的中です</div>}
             {j.is_followup && verdict && (
               <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '4px' }}>
-                {verdict.option_id === j.option_id ? '🎯 AI判定は当たっていました' : '❌ AI判定は外れていました'}
+                {answersOf(verdict).some(id => answersOf(j).includes(id)) ? '🎯 AI判定は当たっていました' : '❌ AI判定は外れていました'}
               </div>
             )}
             <p style={{ fontSize: '13px', lineHeight: 1.7, margin: '6px 0' }}>{j.summary}</p>
