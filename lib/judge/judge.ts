@@ -139,18 +139,21 @@ async function judgeByMajority(m: Market): Promise<JudgeResult> {
   const { data, error } = await getServiceSupabase().from('bets').select('user_id, market_option_id, amount').eq('market_id', m.id)
   if (error) throw new Error(error.message)
   const top = pickMajority(data)
-  const name = m.market_options.find(o => o.id === top?.optionId)?.name
-  const kind: JudgmentKind = top && name ? 'confirmed' : 'undeterminable'
+  const names = m.market_options.filter(o => top?.optionIds.includes(o.id)).map(o => `「${o.name}」`).join('')
+  const kind: JudgmentKind = top ? 'confirmed' : 'undeterminable'
   const id = await insertJudgment({
     market_id: m.id,
     kind,
     status: 'proposed',
-    option_id: top && name ? top.optionId : null,
-    summary: !top || !name
-      ? '最多の選択肢を正解とする問いでしたが、人数もポイントも並び、1つに決まりませんでした。'
-      : top.tiedOnPeople
-        ? `選んだ人の数は${top.people}人で並びましたが、賭けられたポイントの合計がいちばん多かった「${name}」が最多となりました。`
-        : `いちばん多い${top.people}人が「${name}」を選びました。`,
+    option_id: top?.optionIds[0] ?? null,
+    extra_option_ids: top?.optionIds.slice(1) ?? [],
+    summary: !top
+      ? '最多の選択肢を正解とする問いでしたが、投票がありませんでした。'
+      : top.optionIds.length > 1
+        ? `選んだ人の数（${top.people}人）も、賭けられたポイントの合計も同じで並んだため、${names}を${top.optionIds.length > 2 ? 'すべて' : 'どちらも'}最多として正解にしました。`
+        : top.tiedOnPeople
+          ? `選んだ人の数は${top.people}人で並びましたが、賭けられたポイントの合計がいちばん多かった${names}が最多となりました。`
+          : `いちばん多い${top.people}人が${names}を選びました。`,
   })
   return { marketId: m.id, title: m.title, result: await publishIfAuto(id, kind) }
 }
