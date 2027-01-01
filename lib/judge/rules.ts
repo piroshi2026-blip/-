@@ -31,9 +31,9 @@ export function isMajorityRule(description?: string | null): boolean {
 
 /**
  * 最多の選択肢を選ぶ。選んだ人の数で比べ、並んだら賭けたポイントの合計で比べる。
- * それでも並んだら決められないので null。
+ * それでも並んだら、並んだものをすべて正解とする。票がなければ null。
  */
-export function pickMajority(bets: { user_id: string; market_option_id: number; amount: number }[]): { optionId: number; people: number; tiedOnPeople: boolean } | null {
+export function pickMajority(bets: { user_id: string; market_option_id: number; amount: number }[]): { optionIds: number[]; people: number; tiedOnPeople: boolean } | null {
   const tally = new Map<number, { users: Set<string>; points: number }>()
   for (const b of bets) {
     const t = tally.get(b.market_option_id) ?? { users: new Set<string>(), points: 0 }
@@ -42,11 +42,11 @@ export function pickMajority(bets: { user_id: string; market_option_id: number; 
     tally.set(b.market_option_id, t)
   }
   const ranked = [...tally].sort(([, a], [, b]) => b.users.size - a.users.size || b.points - a.points)
-  const [top, second] = ranked
-  if (!top) return null
-  const tiedOnPeople = second?.[1].users.size === top[1].users.size
-  if (tiedOnPeople && second[1].points === top[1].points) return null
-  return { optionId: top[0], people: top[1].users.size, tiedOnPeople }
+  if (ranked.length === 0) return null
+  const [, top] = ranked[0]
+  const samePeople = ranked.filter(([, t]) => t.users.size === top.users.size)
+  const winners = samePeople.filter(([, t]) => t.points === top.points)
+  return { optionIds: winners.map(([id]) => id), people: top.users.size, tiedOnPeople: samePeople.length > 1 }
 }
 
 /** 最初の判定を始める日時 */
