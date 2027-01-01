@@ -21,8 +21,27 @@ type Row = {
 
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
-/** 事実を取り違えないよう、文面はAIに書かせず決まった形で作る */
+/** X の数え方での長さ（全角は2）。上限は280 */
+const weight = (s: string) => [...s].reduce((n, c) => n + (c.codePointAt(0)! > 0x10ff ? 2 : 1), 0)
+
+/** 事実を取り違えないよう、文面はAIに書かせず決まった形で作る。長すぎるときは問いの題名、正解の順に縮める */
 export function buildResultTweet(row: Row, baseUrl: string): string {
+  for (const titleLength of [50, 40, 30]) {
+    const text = compose(row, baseUrl, titleLength)
+    if (weight(text) <= 280) return text
+  }
+  return compose(row, baseUrl, 20, 32)
+}
+
+/** 正解は1行に1つ。5つ以上なら3つまで出し、残りは件数だけにする */
+function answerLines(names: string[], budget: number): string[] {
+  if (names.length === 1) return [`→ ${cut(names[0], 24)}`]
+  const shown = names.length > 4 ? names.slice(0, 3) : names
+  const length = Math.floor(budget / shown.length)
+  return [...shown.map(n => `→ ${cut(n, length)}`), ...(names.length > shown.length ? [`ほか${names.length - shown.length}件`] : [])]
+}
+
+function compose(row: Row, baseUrl: string, titleLength: number, answerBudget = 56): string {
   const { title, market_options, ai_market_summary: ai } = row.markets
   const name = (id: number | null) => market_options.find(o => o.id === id)?.name ?? ''
   const answers = answersOf(row)
@@ -30,8 +49,8 @@ export function buildResultTweet(row: Row, baseUrl: string): string {
     : row.kind === 'ai_verdict' ? '🤖【AI判定】本当の結果は後日答え合わせ'
       : row.is_followup ? '📣【答え合わせ】'
         : isMajorityRule(row.markets.description) ? '🗳️【最多票で決定】' : '✅【結果確定】'
-  const lines = [head, `「${cut(title, 50)}」`, '']
-  if (row.kind !== 'opinion') lines.push(`→ ${cut(answers.map(name).join('／'), 24)}`)
+  const lines = [head, `「${cut(title, titleLength)}」`, '']
+  if (row.kind !== 'opinion') lines.push(...answerLines(answers.map(name), answerBudget))
   if (ai) {
     if (row.kind === 'confirmed') {
       const hit = answers.reduce((sum, id) => sum + (ai.counts[String(id)] ?? 0), 0)
