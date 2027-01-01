@@ -89,7 +89,7 @@ export function ForecastPanel({ marketId, options, ai, human, answerIds }: {
               ))}
             </div>
           )}
-          <div style={{ fontSize: '10px', color: '#64748b', marginTop: '6px' }}>「AI{ai.total}人」は、日本の年代・働き方・地域の割合に合わせた架空の人たちです。AIによる予想で、実際の世論ではありません。</div>
+          <div style={{ fontSize: '10px', color: '#64748b', marginTop: '6px' }}>「AI{ai.total}人」は、日本の年代・働き方の割合に近づけた架空の人たちです。AIによる予想で、実際の世論ではありません。</div>
         </>
       )}
     </div>
