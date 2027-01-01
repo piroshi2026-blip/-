@@ -206,7 +206,13 @@ export default function Admin() {
       list = list.filter((m: any) => m.category === marketCategoryFilter)
     }
     if (marketSearch) {
-      list = list.filter((m: any) => m.title?.includes(marketSearch))
+      // 全角・半角や大文字・小文字の違いを無視し、空白で区切った言葉をすべて含む問いを探す
+      const plain = (v: string) => v.normalize('NFKC').toLowerCase()
+      const words = plain(marketSearch).split(/\s+/).filter(Boolean)
+      list = list.filter((m: any) => {
+        const text = plain([m.title, m.description, ...(m.market_options ?? []).map((o: any) => o.name)].join(' '))
+        return words.every(w => w === `#${m.id}` || text.includes(w))
+      })
     }
     const getEffResDate = (m: any): Date => {
       if (m.resolution_date) return new Date(m.resolution_date)
@@ -231,7 +237,8 @@ export default function Admin() {
   }, [markets, marketCategoryFilter, marketSortBy, marketSearch])
 
   async function handleResolve(marketId: number, optionId: number, optionName: string) {
-    if(!confirm(`「${optionName}」の結果で確定させますか？`)) return;
+    const title = markets.find((m: any) => m.id === marketId)?.title ?? ''
+    if(!confirm(`問い：${title}\n正解：${optionName}\n\nこの内容で確定させますか？ポイントが配られ、あとから取り消せません。`)) return;
     if (await mutate('resolveMarket', { id: marketId, optionId }, '確定')) alert('確定しました')
   }
 
@@ -742,7 +749,8 @@ export default function Admin() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '5px 10px', marginTop: '6px', gap: '6px' }}>
               <span style={{ color: '#94a3b8', fontSize: '13px' }}>🔍</span>
-              <input value={marketSearch} onChange={e => setMarketSearch(e.target.value)} placeholder="問いを検索…" style={{ border: 'none', outline: 'none', fontSize: '13px', flex: 1, background: 'transparent' }} />
+              <input value={marketSearch} onChange={e => setMarketSearch(e.target.value)} placeholder="問いを検索（題名・選択肢・判定基準。例：長期金利 6月末）" style={{ border: 'none', outline: 'none', fontSize: '13px', flex: 1, background: 'transparent' }} />
+              {marketSearch && <span style={{ fontSize: '12px', color: '#64748b', whiteSpace: 'nowrap' }}>{displayedMarkets.length}件</span>}
               {marketSearch && <button onClick={() => setMarketSearch('')} style={{ border: 'none', background: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: '13px', padding: 0 }}>✕</button>}
             </div>
           </div>
@@ -1621,7 +1629,7 @@ CREATE POLICY "select_own" ON user_proposals FOR SELECT TO authenticated USING (
         </section>
       )}
 
-      {activeTab === 'judge' && <JudgePanel onPublished={fetchData} />}
+      {activeTab === 'judge' && <JudgePanel onPublished={fetchData} onOpenMarket={id => { setMarketCategoryFilter(''); setMarketSortBy('new'); setMarketSearch(`#${id}`); setActiveTab('markets') }} />}
 
       {activeTab === 'config' && (
         <section style={{ background: '#f8fafc', padding: '24px', borderRadius: '16px' }}>

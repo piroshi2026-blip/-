@@ -10,7 +10,6 @@ const LONG_WAIT_DAYS = 60
 const RETRY_DAYS = 4
 const MAX_ATTEMPTS = 3
 const MIN_CONFIDENCE = 80
-const MIN_INDEPENDENT_SITES = 2
 
 type MarketDates = { end_date: string; resolution_date?: string | null }
 
@@ -23,6 +22,31 @@ export function judgePlan(m: MarketDates, type: QuestionType): JudgePlan {
   if (type === 'opinion') return 'opinion'
   const wait = resolutionDate(m).getTime() - new Date(m.end_date).getTime()
   return wait > LONG_WAIT_DAYS * DAY ? 'ai_then_fact' : 'fact'
+}
+
+/** 「最多のものを正解とします」のように、票の数で正解を決めると予告している問いか */
+export function isMajorityRule(description?: string | null): boolean {
+  return /(最多|最も[^。\n]{0,8}多|一番多)[^。\n]*(正解|正答)/.test(description ?? '')
+}
+
+/**
+ * 最多の選択肢を選ぶ。選んだ人の数で比べ、並んだら賭けたポイントの合計で比べる。
+ * それでも並んだら決められないので null。
+ */
+export function pickMajority(bets: { user_id: string; market_option_id: number; amount: number }[]): { optionId: number; people: number; tiedOnPeople: boolean } | null {
+  const tally = new Map<number, { users: Set<string>; points: number }>()
+  for (const b of bets) {
+    const t = tally.get(b.market_option_id) ?? { users: new Set<string>(), points: 0 }
+    t.users.add(b.user_id)
+    t.points += b.amount
+    tally.set(b.market_option_id, t)
+  }
+  const ranked = [...tally].sort(([, a], [, b]) => b.users.size - a.users.size || b.points - a.points)
+  const [top, second] = ranked
+  if (!top) return null
+  const tiedOnPeople = second?.[1].users.size === top[1].users.size
+  if (tiedOnPeople && second[1].points === top[1].points) return null
+  return { optionId: top[0], people: top[1].users.size, tiedOnPeople }
 }
 
 /** 最初の判定を始める日時 */
@@ -42,7 +66,18 @@ export type Finding = {
   outcome: 'happened' | 'not_yet' | 'unclear'
   optionId: number | null
   confidence: number
-  evidence: { url: string }[]
+  evidence: { url: string; title?: string }[]
+}
+
+/** 「記事名 — 配信サイト名」から記事名だけを取り出す */
+function articleName(title = ''): string {
+  return title.normalize('NFKC').split(/\s+[—–|-]\s+/)[0].replace(/\s/g, '')
+}
+
+/** 運営元も記事も違う根拠が2つあるか。同じ記事が別サイトに転載されたものは、裏が取れたと数えない */
+export function hasIndependentEvidence(evidence: Finding['evidence']): boolean {
+  const items = evidence.map(e => ({ site: siteOf(e.url), name: articleName(e.title) }))
+  return items.some((a, i) => items.slice(i + 1).some(b => a.site !== b.site && (!a.name || a.name !== b.name)))
 }
 
 export type Decision =
@@ -51,11 +86,10 @@ export type Decision =
 
 /**
  * 調査結果から判定を決める。
- * 確定結果にできるのは「結果が出た」とAIが十分な自信で答え、かつ別々のサイト2つ以上の根拠があるときだけ。
+ * 確定結果にできるのは「結果が出た」とAIが十分な自信で答え、かつ別々のサイトの別の記事2つ以上の根拠があるときだけ。
  */
 export function decide(f: Finding, ctx: { plan: 'fact' | 'ai_then_fact'; attempts: number; now: Date; dueAt: Date }): Decision {
-  const sites = new Set(f.evidence.map(e => siteOf(e.url)))
-  if (f.outcome === 'happened' && f.optionId !== null && f.confidence >= MIN_CONFIDENCE && sites.size >= MIN_INDEPENDENT_SITES) {
+  if (f.outcome === 'happened' && f.optionId !== null && f.confidence >= MIN_CONFIDENCE && hasIndependentEvidence(f.evidence)) {
     return { action: 'propose', kind: 'confirmed' }
   }
   if (ctx.plan === 'ai_then_fact' && ctx.now < ctx.dueAt && f.optionId !== null) {
