@@ -29,6 +29,8 @@ export default function Home() {
   const [activeCategory, setActiveCategory] = useState('すべて')
   const [searchQuery, setSearchQuery] = useState('')
 
+  /** 今の一覧がどのタブのものか。sortBy と違う間は読み込み中 */
+  const [loadedTab, setLoadedTab] = useState<string | null>(null)
   const [sortBy, setSortBy] = useState<'new' | 'deadline' | 'popular' | 'results' | 'judging' | 'random'>('new')
   const [aiSummaries, setAiSummaries] = useState<Record<string, AiSummary>>({})
   const [humanVotes, setHumanVotes] = useState<HumanVotes>({})
@@ -86,6 +88,7 @@ export default function Home() {
     setAiSummaries(ai)
     setJudgments(byMarket)
     setMarkets(rows.map((m: any) => ({ ...m, market_options: m.market_options.sort((a: any, b: any) => a.id - b.id) })))
+    setLoadedTab(sortBy)
   }, [sortBy])
 
   const initUserData = useCallback(async (userId: string) => {
@@ -213,7 +216,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
       </header>
 
       {activeTab === 'home' && (
-        <div style={{marginTop:'15px'}}>{markets.filter(m => (activeCategory === 'すべて' || m.category === activeCategory) && (!searchQuery || m.title.includes(searchQuery))).map(m => {
+        <div style={{marginTop:'15px'}}>{loadedTab !== sortBy ? <p role="status" style={{textAlign:'center', color:'#64748b', fontSize:'13px', padding:'40px 0'}}>読み込み中…</p> : markets.filter(m => (activeCategory === 'すべて' || m.category === activeCategory) && (!searchQuery || m.title.includes(searchQuery))).map(m => {
           const active = !m.is_resolved && new Date(m.end_date) > new Date()
           const msLeft = new Date(m.end_date).getTime() - new Date().getTime()
           const days = Math.ceil(msLeft / 86400000)

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MAIN_PERSONAS, personaLabel } from '../lib/ai100/personas'
+import { GROUP_NAMES, MAIN_PERSONAS, personaLabel } from '../lib/ai100/personas'
 import { loadAiVoices, type AiSummary, type AiVoice } from '../lib/publicForecast'
 
 type Option = { id: number; name: string }
@@ -39,6 +39,10 @@ export function ForecastPanel({ marketId, options, ai, human, answerIds }: {
   const split = ai && humanTop && voters >= MIN_VOTERS_TO_COMPARE && top(ai.counts) !== null && top(ai.counts) !== humanTop
   const nameOf = (id: number) => options.find(o => o.id === id)?.name ?? ''
 
+  const isMain = (v: AiVoice) => MAIN_PERSONAS.some(p => p.key === v.persona_key)
+  const mains = (voices ?? []).filter(isMain).sort((a, b) => order(a) - order(b))
+  const others = (voices ?? []).filter(v => !isMain(v))
+
   const toggle = async () => {
     setOpen(!open)
     if (!voices) setVoices(await loadAiVoices(marketId))
@@ -72,30 +76,40 @@ export function ForecastPanel({ marketId, options, ai, human, answerIds }: {
           {open && (
             <div style={{ marginTop: '8px' }}>
               {voices === null && <div style={{ fontSize: '12px', color: '#64748b' }}>読み込み中…</div>}
-              {[...(voices ?? [])].sort((a, b) => order(a) - order(b)).map(v => {
-                const p = personaLabel(v.persona_key)
-                return (
-                  <div key={v.persona_key} style={{ display: 'flex', gap: '8px', padding: '8px 0', borderBottom: '1px solid #f1f5f9' }}>
-                    <div style={{ fontSize: '20px', lineHeight: 1.2 }}>{p.icon}</div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        <strong style={{ color: '#1e293b' }}>{p.name}</strong> {p.style} → <strong style={{ color: AI_COLOR }}>{nameOf(v.option_id)}</strong>
-                      </div>
-                      <div style={{ fontSize: '12px', lineHeight: 1.5 }}>{v.reason}</div>
-                    </div>
+              {[
+                { title: `🎓 ${GROUP_NAMES.main}10人`, note: '成績を「ランク」で公開しています', list: mains },
+                { title: `🏘️ ${GROUP_NAMES.crowd}の声`, note: '90人の中から一部を紹介', list: others },
+              ].map(g => g.list.length > 0 && (
+                <div key={g.title}>
+                  <div style={{ fontSize: '13px', fontWeight: 900, color: '#1e293b', marginTop: '12px' }}>
+                    {g.title} <span style={{ fontSize: '10px', fontWeight: 'normal', color: '#64748b' }}>{g.note}</span>
                   </div>
-                )
-              })}
+                  {g.list.map(v => <Voice key={v.persona_key} voice={v} answer={nameOf(v.option_id)} />)}
+                </div>
+              ))}
             </div>
           )}
-          <div style={{ fontSize: '10px', color: '#64748b', marginTop: '6px' }}>「AI{ai.total}人」はAIによる予想で、実際の世論ではありません。</div>
+          <div style={{ fontSize: '10px', color: '#64748b', marginTop: '6px' }}>「AI{ai.total}人」は、日本の年代・働き方の割合に近づけた架空の人たちです。AIによる予想で、実際の世論ではありません。</div>
         </>
       )}
     </div>
   )
 }
 
+function Voice({ voice, answer }: { voice: AiVoice; answer: string }) {
+  const p = personaLabel(voice.persona_key)
+  return (
+    <div style={{ display: 'flex', gap: '10px', padding: '8px 0', borderBottom: '1px solid #f1f5f9' }}>
+      <div aria-hidden style={{ width: '36px', height: '36px', borderRadius: '50%', background: '#f5f3ff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '20px', flexShrink: 0 }}>{p.icon}</div>
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#1e293b' }}>{p.name} <span style={{ fontSize: '10px', fontWeight: 'normal', color: '#64748b' }}>{p.style}</span></div>
+        <div style={{ fontSize: '11px', fontWeight: 'bold', color: AI_COLOR }}>→ {answer}</div>
+        <div style={{ fontSize: '12px', lineHeight: 1.5 }}>{voice.reason}</div>
+      </div>
+    </div>
+  )
+}
+
 function order(v: AiVoice): number {
-  const i = MAIN_PERSONAS.findIndex(p => p.key === v.persona_key)
-  return i === -1 ? MAIN_PERSONAS.length : i
+  return MAIN_PERSONAS.findIndex(p => p.key === v.persona_key)
 }
