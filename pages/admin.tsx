@@ -11,6 +11,7 @@ export default function Admin() {
   /** '' = すべて表示 */
   const [marketCategoryFilter, setMarketCategoryFilter] = useState<string>('')
   const [marketSortBy, setMarketSortBy] = useState<'new' | 'deadline' | 'popular' | 'judging'>('new')
+  const [judgeFocusId, setJudgeFocusId] = useState<number | null>(null)
   const [marketSearch, setMarketSearch] = useState<string>('')
   const [proposals, setProposals] = useState<any[]>([])
   const [proposalsLoading, setProposalsLoading] = useState(false)
@@ -236,10 +237,12 @@ export default function Admin() {
     })
   }, [markets, marketCategoryFilter, marketSortBy, marketSearch])
 
-  async function handleResolve(marketId: number, optionId: number, optionName: string) {
-    const title = markets.find((m: any) => m.id === marketId)?.title ?? ''
-    if(!confirm(`問い：${title}\n正解：${optionName}\n\nこの内容で確定させますか？ポイントが配られ、あとから取り消せません。`)) return;
-    if (await mutate('resolveMarket', { id: marketId, optionId }, '確定')) alert('確定しました')
+  /** 確定はすべて「判定」タブで行う（正解・理由・配当をそこで確かめて公開する） */
+  async function openJudge(marketId: number) {
+    const res = await fetch('/api/admin/judge', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'open', marketId }) })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok) { alert(`判定を始められませんでした: ${data.error || res.status}`); return }
+    setJudgeFocusId(marketId); setActiveTab('judge')
   }
 
   async function handleDeleteMarket(id: number, title: string) {
@@ -706,7 +709,7 @@ export default function Admin() {
 
       <div style={{ display: 'flex', gap: '2px', marginBottom: '10px', borderRadius:'10px', overflowX: 'auto', WebkitOverflowScrolling: 'touch' } as React.CSSProperties}>
         <button onClick={() => setActiveTab('markets')} style={{...s.tab(activeTab === 'markets'), flex: '1 0 auto'}}>問い管理</button>
-        <button onClick={() => setActiveTab('judge')} style={{...s.tab(activeTab === 'judge'), flex: '1 0 auto'}}>⚖️ 判定</button>
+        <button onClick={() => { setJudgeFocusId(null); setActiveTab('judge') }} style={{...s.tab(activeTab === 'judge'), flex: '1 0 auto'}}>⚖️ 判定</button>
         <button onClick={() => setActiveTab('gacha')} style={{...s.tab(activeTab === 'gacha'), flex: '1 0 auto', background: activeTab === 'gacha' ? '#f59e0b' : '#fef3c7', color: activeTab === 'gacha' ? '#fff' : '#92400e'}}>🎰 ガチャ</button>
         <button onClick={() => setActiveTab('categories')} style={{...s.tab(activeTab === 'categories'), flex: '1 0 auto'}}>カテゴリ</button>
         <button onClick={() => setActiveTab('users')} style={{...s.tab(activeTab === 'users'), flex: '1 0 auto'}}>ユーザー</button>
@@ -841,6 +844,7 @@ export default function Admin() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+                  {!m.is_resolved && <button onClick={() => openJudge(m.id)} style={{...s.btn, background:'#047857', padding:'5px 10px', fontSize:'12px'}}>⚖️ 判定する</button>}
                   <button onClick={() => { const opening = editingId !== m.id; setEditingId(opening ? m.id : null); setEditForm({...m, end_date: new Date(m.end_date).toISOString().slice(0,16), resolution_date: m.resolution_date ? new Date(m.resolution_date).toISOString().slice(0,16) : '', source_url: m.source_url ?? '', auto_resolve: m.auto_resolve || false}); if (opening) { setImageCandidates(m.image_url ? [m.image_url] : []); setImageCandidateIdx(0); setUrlSnippet(m.source_title ?? ''); setUrlCandidates([]); setUrlCandidateIndex(0); } }} style={{...s.btn, background: editingId === m.id ? '#64748b' : '#3b82f6', padding:'5px 10px', fontSize:'12px'}}>
                     {editingId === m.id ? '閉じる' : '編集'}
                   </button>
@@ -852,19 +856,13 @@ export default function Admin() {
               {isOverdue && (
                 <div style={{ marginTop: '10px', padding: '10px 12px', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: '8px' }}>
                   <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#c2410c', marginBottom: '8px' }}>
-                    ポイントの内訳（過去のサクラ分を含む・合計 {totalPool.toLocaleString()} pt）― ワンクリックで確定
+                    ポイントの内訳（過去のサクラ分を含む・合計 {totalPool.toLocaleString()} pt）
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     {opts.map((opt: any, i: number) => {
                       const pct = Math.round((opt.pool ?? 0) / (totalPool || 1) * 100)
                       return (
                         <div key={opt.id} style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <button
-                            onClick={() => handleResolve(m.id, opt.id, opt.name)}
-                            style={{ ...s.btn, background: '#10b981', padding: '4px 10px', fontSize: '11px', flexShrink: 0, minWidth: '58px' }}
-                          >
-                            ✓ 確定
-                          </button>
                           <span style={{ fontSize: '12px', flex: 1, minWidth: 0, fontWeight: i === 0 ? 'bold' : 'normal', color: i === 0 ? '#1e293b' : '#475569' }}>{opt.name}</span>
                           <span style={{ fontSize: '11px', color: '#64748b', flexShrink: 0, whiteSpace: 'nowrap' }}>{pct}% <span style={{ color: '#94a3b8' }}>({(opt.pool ?? 0).toLocaleString()}pt)</span></span>
                           <div style={{ width: '70px', height: '7px', background: '#e2e8f0', borderRadius: '4px', flexShrink: 0 }}>
@@ -979,19 +977,6 @@ export default function Admin() {
                     <input key={opt.id} value={opt.name} onChange={e => { const newOpts = [...editForm.market_options]; newOpts[idx].name = e.target.value; setEditForm({ ...editForm, market_options: newOpts }) }} style={s.inp} />
                   ))}
                   <input placeholder="+ 選択肢追加" value={newOptionName} onChange={e => setNewOptionName(e.target.value)} style={{ ...s.inp, border: '1px solid #3b82f6' }} />
-
-                  {!m.is_resolved && (
-                    <div style={{ marginBottom: '6px' }}>
-                      <label style={{fontSize:'10px', color:'#ef4444', display:'block', marginBottom:'4px'}}>結果確定</label>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                        {m.market_options.map((opt: any) => (
-                          <button key={opt.id} onClick={() => handleResolve(m.id, opt.id, opt.name)} style={{fontSize:'12px', padding:'6px 14px', borderRadius:'6px', border:'1px solid #ef4444', color:'#ef4444', background:'#fff', cursor:'pointer'}}>
-                            {opt.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
 
                   <button onClick={handleUpdateMarket} style={{...s.btn, width:'100%', background:'#10b981'}}>保存</button>
                   <button onClick={() => setEditingId(null)} style={{...s.btn, width:'100%', background:'#9ca3af', marginTop:'8px'}}>キャンセル</button>
@@ -1629,7 +1614,7 @@ CREATE POLICY "select_own" ON user_proposals FOR SELECT TO authenticated USING (
         </section>
       )}
 
-      {activeTab === 'judge' && <JudgePanel onPublished={fetchData} onOpenMarket={id => { setMarketCategoryFilter(''); setMarketSortBy('new'); setMarketSearch(`#${id}`); setActiveTab('markets') }} />}
+      {activeTab === 'judge' && <JudgePanel focusMarketId={judgeFocusId} onShowAll={() => setJudgeFocusId(null)} onPublished={fetchData} onOpenMarket={id => { setMarketCategoryFilter(''); setMarketSortBy('new'); setMarketSearch(`#${id}`); setActiveTab('markets') }} />}
 
       {activeTab === 'config' && (
         <section style={{ background: '#f8fafc', padding: '24px', borderRadius: '16px' }}>

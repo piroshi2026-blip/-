@@ -41,7 +41,9 @@ function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
   onAction: (action: string, params: Record<string, unknown>) => void
   onOpenMarket: (marketId: number) => void
 }) {
-  const [kind, setKind] = useState<JudgmentKind>(p.kind)
+  // 問い管理から始めた空の案は、いちばん多い「確定結果」を選んだ状態で見せる
+  const isBlank = p.kind === 'undeterminable' && p.confidence === null && !p.summary
+  const [kind, setKind] = useState<JudgmentKind>(isBlank ? 'confirmed' : p.kind)
   const [optionIds, setOptionIds] = useState<number[]>(answersOf(p))
   const [summary, setSummary] = useState(p.summary)
   const hasAnswer = kind === 'confirmed' || kind === 'ai_verdict'
@@ -100,7 +102,13 @@ function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
 }
 
 /** 判定案の確認と、AIの処理の手動実行 */
-export function JudgePanel({ onPublished, onOpenMarket }: { onPublished: () => void; onOpenMarket: (marketId: number) => void }) {
+export function JudgePanel({ focusMarketId, onShowAll, onPublished, onOpenMarket }: {
+  /** 問い管理から開いた問い。指定があればその案だけを出す */
+  focusMarketId: number | null
+  onShowAll: () => void
+  onPublished: () => void
+  onOpenMarket: (marketId: number) => void
+}) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null)
   const [mode, setMode] = useState<'auto' | 'manual'>('manual')
   const [busy, setBusy] = useState(false)
@@ -129,6 +137,8 @@ export function JudgePanel({ onPublished, onOpenMarket }: { onPublished: () => v
     setBusy(false)
   }
 
+  const shown = proposals?.filter(p => focusMarketId === null || p.market_id === focusMarketId)
+
   return (
     <section style={{ background: '#f8fafc', padding: '20px', borderRadius: '16px' }}>
       <h3 style={{ marginTop: 0 }}>⚖️ 結果の判定</h3>
@@ -148,7 +158,8 @@ export function JudgePanel({ onPublished, onOpenMarket }: { onPublished: () => v
       </div>
       {message && <pre role="status" style={{ whiteSpace: 'pre-wrap', background: '#e2e8f0', borderRadius: '8px', padding: '10px', fontSize: '12px', fontFamily: 'inherit', lineHeight: 1.7 }}>{message}</pre>}
       {proposals && <div style={{ fontSize: '13px', fontWeight: 'bold', margin: '12px 0' }}>承認待ち {proposals.length}件</div>}
-      {proposals?.map(p => (
+      {focusMarketId !== null && <button style={{ ...button('#475569'), marginBottom: '12px' }} onClick={onShowAll}>選んだ問いだけを表示中 ― すべて表示</button>}
+      {shown?.map(p => (
         <ProposalCard onOpenMarket={onOpenMarket} key={p.id} proposal={p} busy={busy}
           onAction={(action, params) => run(action, params, () => (action === 'approve' ? '公開しました' : '案を取り下げました。次の処理で調べ直します'))} />
       ))}

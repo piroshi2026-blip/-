@@ -24,6 +24,19 @@ const actions: Record<string, (body: Record<string, any>) => Promise<unknown>> =
     if (error) throw new Error(error.message)
     return { mode: process.env.JUDGE_MODE === 'auto' ? 'auto' : 'manual', proposals: data }
   },
+  /** 問い管理から判定を始める。案がなければ、中身が空の案を作る（種類と正解は画面で選ぶ） */
+  async open({ marketId }) {
+    const sb = getServiceSupabase()
+    const id = Number(marketId)
+    const market = await sb.from('markets').select('is_resolved').eq('id', id).single()
+    if (market.error) throw new Error(market.error.message)
+    if (market.data.is_resolved) throw new Error('この問いは確定済みです')
+    const { data, error } = await sb.from('market_judgments').select('id').eq('market_id', id).eq('status', 'proposed')
+    if (error) throw new Error(error.message)
+    if (data.length > 0) return
+    const created = await sb.from('market_judgments').insert({ market_id: id, kind: 'undeterminable', status: 'proposed' })
+    if (created.error) throw new Error(created.error.message)
+  },
   run: () => runJudge(3),
   vote: () => castPendingAiVotes(3),
   async approve({ id, kind, optionIds, summary }) {
