@@ -11,7 +11,7 @@ function baseParams(effort: Effort) {
   const model = process.env.AI100_MODEL?.trim() || DEFAULT_MODEL
   return {
     model,
-    max_tokens: 16000,
+    max_tokens: 24000,
     output_config: { effort },
     // 安全フィルタで断られたとき、別モデルが同じ依頼に答える
     ...(model === DEFAULT_MODEL

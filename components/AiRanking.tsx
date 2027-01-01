@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { MAIN_PERSONAS } from '../lib/ai100/personas'
+import { GROUP_NAMES, MAIN_PERSONAS } from '../lib/ai100/personas'
 import { loadAiRecords, type AiRecord } from '../lib/publicForecast'
 
-/** 主役AI10人の成績表 */
+/** AI予想師10人の成績表 */
 export function AiRanking() {
   const [records, setRecords] = useState<Record<string, AiRecord>>({})
   useEffect(() => {
@@ -13,7 +13,7 @@ export function AiRanking() {
 
   return (
     <section style={{ marginTop: '24px' }}>
-      <h2 style={{ textAlign: 'center', fontSize: '20px', fontWeight: 900, margin: '0 0 4px', color: '#6d28d9' }}>🤖 主役AIの成績</h2>
+      <h2 style={{ textAlign: 'center', fontSize: '20px', fontWeight: 900, margin: '0 0 4px', color: '#6d28d9' }}>🤖 {GROUP_NAMES.main}の成績</h2>
       <p style={{ textAlign: 'center', fontSize: '11px', color: '#64748b', margin: '0 0 12px' }}>本当の結果が出た問いだけで数えています</p>
       <div style={{ border: '1px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background: '#fff' }}>
         {rows.map(p => {
@@ -23,7 +23,7 @@ export function AiRanking() {
               <div style={{ fontSize: '24px' }}>{p.icon}</div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <strong style={{ fontSize: '14px' }}>{p.name}</strong>
-                <div style={{ fontSize: '11px', color: '#64748b' }}>{p.style}{r && r.streak >= 2 ? ` ・🔥${r.streak}連続的中中` : ''}</div>
+                <div style={{ fontSize: '11px', color: '#64748b' }}>{p.style}（{p.area}・{p.job}）{r && r.streak >= 2 ? ` ・🔥${r.streak}連続的中` : ''}</div>
               </div>
               <div style={{ textAlign: 'right', fontWeight: 900, fontSize: '16px', color: '#6d28d9' }}>
                 {r ? `${Math.round((r.hits / r.total) * 100)}%` : '—'}

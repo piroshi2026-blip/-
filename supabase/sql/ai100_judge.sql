@@ -76,7 +76,7 @@ $$;
 revoke execute on function public.human_votes() from public;
 grant  execute on function public.human_votes() to anon, authenticated, service_role;
 
--- ---------------------------------------------------------------- 主役AIの成績
+-- ---------------------------------------------------------------- AI予想師10人の成績
 -- 数えるのは本当の結果が出た問いだけ。AI判定（AIの見立て）は的中に数えない。
 create or replace view public.ai_records as
 with truth as (
