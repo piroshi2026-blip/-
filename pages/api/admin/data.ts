@@ -34,17 +34,28 @@ function check<T>(result: { data: T; error: { message: string } | null }): T {
 
 type Body = Record<string, any>
 
+/** Supabase は1回に1000件までしか返さないので、続きがなくなるまで読む */
+async function allMarkets(): Promise<unknown[]> {
+  const size = 1000
+  const all: unknown[] = []
+  for (let from = 0; ; from += size) {
+    const rows = check(await getServiceSupabase().from('markets').select('*, market_options(*)').order('id').range(from, from + size - 1)) as unknown[]
+    all.push(...rows)
+    if (rows.length < size) return all
+  }
+}
+
 /** 管理画面が行う DB 操作。ブラウザから直接 DB を書き換えないよう、すべてここを通す。 */
 const actions: Record<string, (body: Body) => Promise<unknown>> = {
   async list() {
     const sb = getServiceSupabase()
     const [markets, categories, users, config] = await Promise.all([
-      sb.from('markets').select('*, market_options(*)'),
+      allMarkets(),
       sb.from('categories').select('*').order('display_order', { ascending: true }),
       sb.from('profiles').select('*').order('point_balance', { ascending: false }),
       sb.from('site_config').select('*').maybeSingle(),
     ])
-    return { markets: check(markets), categories: check(categories), users: check(users), config: check(config) }
+    return { markets, categories: check(categories), users: check(users), config: check(config) }
   },
 
   async createMarket({ market, options }) {

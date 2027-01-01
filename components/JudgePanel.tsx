@@ -34,10 +34,11 @@ async function call(action: string, params: Record<string, unknown> = {}) {
   return data
 }
 
-function ProposalCard({ proposal: p, busy, onAction }: {
+function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
   proposal: Proposal
   busy: boolean
   onAction: (action: string, params: Record<string, unknown>) => void
+  onOpenMarket: (marketId: number) => void
 }) {
   const [kind, setKind] = useState<JudgmentKind>(p.kind)
   const [optionId, setOptionId] = useState<number>(p.option_id ?? p.markets.market_options[0]?.id)
@@ -83,13 +84,14 @@ function ProposalCard({ proposal: p, busy, onAction }: {
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
         <button disabled={busy} onClick={approve} style={button('#047857')}>この内容で公開</button>
         <button disabled={busy} onClick={() => onAction('retry', { id: p.id })} style={button('#64748b')}>もう一度調べる</button>
+        <button onClick={() => onOpenMarket(p.market_id)} style={button('#0369a1')}>問い管理で見る</button>
       </div>
     </div>
   )
 }
 
 /** 判定案の確認と、AIの処理の手動実行 */
-export function JudgePanel({ onPublished }: { onPublished: () => void }) {
+export function JudgePanel({ onPublished, onOpenMarket }: { onPublished: () => void; onOpenMarket: (marketId: number) => void }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null)
   const [mode, setMode] = useState<'auto' | 'manual'>('manual')
   const [busy, setBusy] = useState(false)
@@ -138,7 +140,7 @@ export function JudgePanel({ onPublished }: { onPublished: () => void }) {
       {message && <pre role="status" style={{ whiteSpace: 'pre-wrap', background: '#e2e8f0', borderRadius: '8px', padding: '10px', fontSize: '12px', fontFamily: 'inherit', lineHeight: 1.7 }}>{message}</pre>}
       {proposals && <div style={{ fontSize: '13px', fontWeight: 'bold', margin: '12px 0' }}>承認待ち {proposals.length}件</div>}
       {proposals?.map(p => (
-        <ProposalCard key={p.id} proposal={p} busy={busy}
+        <ProposalCard onOpenMarket={onOpenMarket} key={p.id} proposal={p} busy={busy}
           onAction={(action, params) => run(action, params, () => (action === 'approve' ? '公開しました' : '案を取り下げました。次の処理で調べ直します'))} />
       ))}
     </section>
