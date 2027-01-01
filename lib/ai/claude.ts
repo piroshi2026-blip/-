@@ -1,24 +1,25 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-const DEFAULT_MODEL = 'claude-opus-5-6'
-const MAX_RESUMES = 4
+import { assertWithinBudget, recordSpend } from './budget'
 
-type Effort = 'low' | 'medium' | 'high'
-type Params = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming
+/** 投票・分類・検索は安いモデル、正解を決めるところだけ賢いモデルを使う */
+const CHEAP = 'claude-haiku-5-5'
+const CAREFUL = 'claude-sonnet-5-6'
+type Model = typeof CHEAP | typeof CAREFUL
 
-/** AI100人の投票と結果判定に使うモデル。費用を抑えたいときは AI100_MODEL で変更できる。 */
-function baseParams(effort: Effort) {
-  const model = process.env.AI100_MODEL?.trim() || DEFAULT_MODEL
-  return {
-    model,
-    max_tokens: 24000,
-    output_config: { effort },
-    // 安全フィルタで断られたとき、別モデルが同じ依頼に答える
-    ...(model === DEFAULT_MODEL
-      ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
-      : {}),
-  }
+/** 100万トークンあたりのドル */
+const PRICE: Record<Model, { input: number; output: number }> = {
+  [CHEAP]: { input: 0.1, output: 0.5 },
+  [CAREFUL]: { input: 2, output: 10 },
 }
+/** 安いモデルは、入力が10万トークンを超えると高くなる */
+const CHEAP_LONG = { input: 0.5, output: 2.5 }
+const LONG_PROMPT = 100_000
+const SEARCH_USD = 0.01
+const MAX_RESUMES = 2
+const MAX_SEARCHES = 3
+
+type Params = Omit<Anthropic.Beta.Messages.MessageCreateParamsNonStreaming, 'model' | 'max_tokens'>
 
 function getClient(): Anthropic {
   const apiKey = process.env.ANTHROPIC_API_KEY?.trim()
@@ -26,7 +27,25 @@ function getClient(): Anthropic {
   return new Anthropic({ apiKey, timeout: 150_000, maxRetries: 1 })
 }
 
-const send = (client: Anthropic, params: Params) => client.beta.messages.stream(params).finalMessage()
+export function costUsd(model: Model, usage: Anthropic.Beta.Messages.BetaUsage): number {
+  const input = usage.input_tokens + (usage.cache_creation_input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0)
+  const price = model === CHEAP && input > LONG_PROMPT ? CHEAP_LONG : PRICE[model]
+  return (input * price.input + usage.output_tokens * price.output) / 1_000_000 + (usage.server_tool_use?.web_search_requests ?? 0) * SEARCH_USD
+}
+
+/** 月の上限を確かめてから送り、かかった金額を記録する */
+async function send(model: Model, params: Params) {
+  await assertWithinBudget()
+  const message = await getClient().beta.messages.stream({
+    model,
+    max_tokens: 8000,
+    // 安全フィルタで断られたとき、別モデルが同じ依頼に答える（安いモデルは非対応）
+    ...(model === CAREFUL ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const } : {}),
+    ...params,
+  }).finalMessage()
+  await recordSpend(model, costUsd(model, message.usage))
+  return message
+}
 
 function textOf(content: Anthropic.Beta.Messages.BetaContentBlock[]): string {
   return content.map(b => (b.type === 'text' ? b.text : '')).join('')
@@ -37,12 +56,11 @@ export async function askJson<T>(opts: {
   system: string
   user: string
   schema: Record<string, unknown>
-  effort?: Effort
+  /** 正解を決めるなど、間違えると困る場面だけ true */
+  careful?: boolean
 }): Promise<T> {
-  const base = baseParams(opts.effort ?? 'medium')
-  const message = await send(getClient(), {
-    ...base,
-    output_config: { ...base.output_config, format: { type: 'json_schema', schema: opts.schema } },
+  const message = await send(opts.careful ? CAREFUL : CHEAP, {
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: opts.schema } },
     system: opts.system,
     messages: [{ role: 'user', content: opts.user }],
   })
@@ -56,23 +74,21 @@ export type Source = { url: string; title: string }
 export async function research(opts: {
   system: string
   user: string
-  maxSearches?: number
 }): Promise<{ report: string; sources: Source[] }> {
-  const client = getClient()
   const messages: Anthropic.Beta.Messages.BetaMessageParam[] = [{ role: 'user', content: opts.user }]
   const sources = new Map<string, Source>()
   let report = ''
 
   for (let i = 0; i <= MAX_RESUMES; i++) {
-    const message = await send(client, {
-      ...baseParams('medium'),
+    const message = await send(CHEAP, {
+      output_config: { effort: 'medium' },
       system: opts.system,
       messages,
       // 検索結果の URL を応答から直接取り出すため、結果を加工しない基本版を使う
       tools: [{
         type: 'web_search_20250305',
         name: 'web_search',
-        max_uses: opts.maxSearches ?? 5,
+        max_uses: MAX_SEARCHES,
         user_location: { type: 'approximate', country: 'JP', timezone: 'Asia/Tokyo' },
       }],
     })

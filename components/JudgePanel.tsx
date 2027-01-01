@@ -111,6 +111,7 @@ export function JudgePanel({ focusMarketId, onShowAll, onPublished, onOpenMarket
 }) {
   const [proposals, setProposals] = useState<Proposal[] | null>(null)
   const [mode, setMode] = useState<'auto' | 'manual'>('manual')
+  const [cost, setCost] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
@@ -118,6 +119,7 @@ export function JudgePanel({ focusMarketId, onShowAll, onPublished, onOpenMarket
     const data = await call('list')
     setProposals(data.proposals)
     setMode(data.mode)
+    setCost(`今月のAI費用（投票と判定）: ${data.spentUsd.toFixed(2)}ドル / 上限 ${data.limitUsd}ドル`)
   }, [])
   useEffect(() => {
     load().catch(e => setMessage(`エラー: ${e.message}（supabase/sql/ai100_judge.sql を実行済みか確認してください）`))
@@ -151,11 +153,12 @@ export function JudgePanel({ focusMarketId, onShowAll, onPublished, onOpenMarket
         <button disabled={busy} style={button('#6d28d9')} onClick={() => run('run', {}, d => `${d.judged.map((j: any) => `・${j.title} → ${j.result}`).join('\n') || '判定する問いはありません'}\n残り ${d.remaining}件`)}>
           AIに3問調べさせる
         </button>
-        <button disabled={busy} style={button('#2563eb')} onClick={() => run('vote', {}, d => `AI100人が投票: ${d.voted.length}問`)}>AI100人に3問投票させる</button>
+        <button disabled={busy} style={button('#2563eb')} onClick={() => run('vote', {}, d => `AI有識者が投票: ${d.voted.length}問`)}>AI有識者に3問投票させる</button>
         <button disabled={busy} style={button('#64748b')} onClick={() => {
           if (confirm('締切を過ぎ、誰も投票していない問いをすべて「結果なし」で閉じます。ポイントは動きません。よろしいですか？')) run('closeEmpty', {}, d => `${d.closed}問を閉じました`)
         }}>投票のない過去の問いを閉じる</button>
       </div>
+      {cost && <p style={{ fontSize: '12px', fontWeight: 'bold', color: '#475569' }}>💴 {cost}</p>}
       {message && <pre role="status" style={{ whiteSpace: 'pre-wrap', background: '#e2e8f0', borderRadius: '8px', padding: '10px', fontSize: '12px', fontFamily: 'inherit', lineHeight: 1.7 }}>{message}</pre>}
       {proposals && <div style={{ fontSize: '13px', fontWeight: 'bold', margin: '12px 0' }}>承認待ち {proposals.length}件</div>}
       {focusMarketId !== null && <button style={{ ...button('#475569'), marginBottom: '12px' }} onClick={onShowAll}>選んだ問いだけを表示中 ― すべて表示</button>}

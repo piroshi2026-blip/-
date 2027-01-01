@@ -1,6 +1,7 @@
 import { waitUntil } from '@vercel/functions'
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { castPendingAiVotes } from '../../../lib/ai100/vote'
+import { isOnPace } from '../../../lib/ai/budget'
+import { castPendingVotes } from '../../../lib/experts/vote'
 import { runJudge } from '../../../lib/judge/judge'
 import { assertCronAuthorized } from '../../../lib/pdca/cronGuard'
 import { createQuickMarket } from '../../../lib/pdca/quickMarket'
@@ -35,10 +36,10 @@ async function runCycle() {
   await Promise.all([
     (async () => {
       await step('pdca_hourly', createMarketIfNeeded)
-      await step('ai100_vote', () => castPendingAiVotes(2))
+      await step('expert_vote', () => castPendingVotes(3))
     })(),
     (async () => {
-      await step('judge', () => runJudge(1))
+      await step('judge', async () => ((await isOnPace()) ? runJudge(1) : { skipped: '今月のAI費用のペースを超えたため、明日以降に調べる' }))
       await step('x_result', announceNextResult)
     })(),
   ])
@@ -46,7 +47,7 @@ async function runCycle() {
 
 /**
  * cron-job.org から1日5回（JST 9/12/15/18/21時）呼ばれる、サイト運営の自動処理。
- * 問いの作成（1日2問まで）→ AI100人の投票、結果の判定 → Xで発表。
+ * 問いの作成（1日2問まで）→ AI有識者の投票、結果の判定（費用のペース内だけ） → Xで発表。
  * 呼び出し元が30秒で待つのをやめるため、先に応答して残りは裏で続ける。結果は pdca_runs に残る。
  */
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {

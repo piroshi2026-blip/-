@@ -47,7 +47,6 @@ async function classify(m: Market): Promise<QuestionType> {
     system: '予測サイトの問いを分類します。事実で正解が決まる問いなら fact、価値観や好みを問うもので客観的な正解がないなら opinion。',
     user: describe(m),
     schema: obj({ question_type: { type: 'string', enum: ['fact', 'opinion'] } }),
-    effort: 'low',
   })
   return question_type
 }
@@ -106,6 +105,7 @@ async function investigate(m: Market) {
       reason: str,
       evidence: { type: 'array', items: obj({ source_no: int, point: str }) },
     }),
+    careful: true,
   })
 
   // 番号から引き直すので、検索結果にないURLが根拠に混ざることはない

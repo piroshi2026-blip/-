@@ -164,7 +164,7 @@ ${marketLine}
 }
 
 export async function generateEngagementTweet(markets: { title: string; topOption: string; topPct: number }[]): Promise<string> {
-  const marketList = markets.slice(0, 3).map(m => `• ${m.title}（AI100人のうち${m.topPct}人が「${m.topOption}」と予想）`).join('\n')
+  const marketList = markets.slice(0, 3).map(m => `• ${m.title}（AI有識者の${m.topPct}%が「${m.topOption}」と予想）`).join('\n')
   const angle = PHILOSOPHY_ANGLES[Math.floor(Math.random() * PHILOSOPHY_ANGLES.length)]
   const style = TWEET_STYLES[Math.floor(Math.random() * TWEET_STYLES.length)]
 
@@ -181,7 +181,7 @@ ${marketList}
 ルール:
 - 280文字以内
 - 毎回まったく異なる表現で。お決まりの呼びかけ文NG
-- 数字は「AI100人の予想」であることを必ず明記し、人間の投票や世論のように書かない
+- 数字は「AI有識者の予想」であることを必ず明記し、人間の投票や世論のように書かない
 - 「あなたはどう読む？」という個人の考えへの問いかけ
 - 自分の考えを持つことが世界理解につながる、というメッセージをさりげなく
 - #ヨソる + 関連タグ1〜2個
@@ -247,14 +247,14 @@ export async function executeXMarketingPost(type: TweetType): Promise<{
       case 'engagement': {
         const { data: open } = await sb
           .from('markets')
-          .select('title, market_options(id, name), ai_market_summary!inner(counts)')
+          .select('title, market_options(id, name), ai_market_summary!inner(counts, total)')
           .eq('is_resolved', false)
           .gt('end_date', new Date().toISOString())
           .order('created_at', { ascending: false })
           .limit(3)
         const markets = (open ?? []).map((m: any) => {
           const [topId, votes] = (Object.entries(m.ai_market_summary.counts) as [string, number][]).sort((a, b) => b[1] - a[1])[0]
-          return { title: m.title, topOption: m.market_options.find((o: any) => String(o.id) === topId)?.name ?? '', topPct: votes }
+          return { title: m.title, topOption: m.market_options.find((o: any) => String(o.id) === topId)?.name ?? '', topPct: Math.round((votes / m.ai_market_summary.total) * 100) }
         })
         if (markets.length > 0) text = await generateEngagementTweet(markets)
         break

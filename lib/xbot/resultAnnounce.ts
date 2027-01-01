@@ -30,7 +30,7 @@ export function buildResultTweet(row: Row, baseUrl: string): string {
     const text = compose(row, baseUrl, titleLength)
     if (weight(text) <= 280) return text
   }
-  return compose(row, baseUrl, 20, 32)
+  return compose(row, baseUrl, 15, 32)
 }
 
 /** 正解は1行に1つ。5つ以上なら3つまで出し、残りは件数だけにする */
@@ -54,10 +54,10 @@ function compose(row: Row, baseUrl: string, titleLength: number, answerBudget = 
   if (ai) {
     if (row.kind === 'confirmed') {
       const hit = answers.reduce((sum, id) => sum + (ai.counts[String(id)] ?? 0), 0)
-      lines.push(`AI${ai.total}人のうち的中は${hit}人${hit < ai.total / 3 ? '。AIの予想は外れました！' : ''}`)
+      lines.push(`AI有識者${ai.total}人のうち的中は${hit}人${hit < ai.total / 3 ? '。AIの予想は外れました！' : ''}`)
     } else {
       const [topId, n] = Object.entries(ai.counts).sort((a, b) => b[1] - a[1])[0]
-      lines.push(`AI${ai.total}人の最多は「${cut(name(Number(topId)), 20)}」${n}人`)
+      lines.push(`AI有識者${ai.total}人の最多は「${cut(name(Number(topId)), 20)}」${n}人`)
     }
   }
   lines.push('', baseUrl ? `理由はこちら ${baseUrl}` : '理由はヨソるで', '#ヨソる')
