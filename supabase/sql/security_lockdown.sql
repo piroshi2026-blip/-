@@ -10,27 +10,42 @@
 
 begin;
 
--- 前提の確認：投票は place_bet が代行するため、security definer かつ本人確認が必須
-do $$
+-- 投票：本人確認・金額・受付中かどうかを確かめてから記録する。
+-- （以前の版は、マイナスの金額で残高を増やせ、締切後や未ログインでも実行できた）
+create or replace function public.place_bet(market_id_input bigint, option_id_input bigint, amount_input integer)
+returns void
+language plpgsql security definer set search_path = ''
+as $$
 declare
-  f record;
-  n int := 0;
+  uid uuid := auth.uid();
 begin
-  for f in
-    select p.oid::regprocedure::text as sig, p.prosecdef, p.prosrc
-    from pg_proc p
-    where p.pronamespace = 'public'::regnamespace and p.proname = 'place_bet'
-  loop
-    n := n + 1;
-    if not f.prosecdef then
-      raise exception '中止: % が security definer ではありません。このまま適用すると投票できなくなります', f.sig;
-    end if;
-    if f.prosrc !~* 'auth\.uid\(\)' then
-      raise exception '中止: % が auth.uid() で本人を確認していません。先に関数を修正してください', f.sig;
-    end if;
-  end loop;
-  if n = 0 then
-    raise exception '中止: place_bet が見つかりません';
+  if uid is null then raise exception 'ログインが必要です'; end if;
+  if amount_input is null or amount_input < 1 then raise exception 'ポイントは1以上で指定してください'; end if;
+
+  -- 判定と同時に投票が入らないよう、問いを先に押さえる
+  perform 1 from public.markets
+  where id = market_id_input and is_resolved is not true and end_date > now() for update;
+  if not found then raise exception 'この問いは受付を終了しました'; end if;
+  perform 1 from public.market_options where id = option_id_input and market_id = market_id_input;
+  if not found then raise exception 'この問いの選択肢ではありません'; end if;
+
+  -- 残高の確認と差し引きを同時に行う（連打しても残高を超えない）
+  update public.profiles set point_balance = point_balance - amount_input
+  where id = uid and point_balance >= amount_input;
+  if not found then raise exception '残高が不足しています'; end if;
+
+  insert into public.bets (user_id, market_id, market_option_id, amount)
+  values (uid, market_id_input, option_id_input, amount_input);
+  update public.market_options set pool = pool + amount_input where id = option_id_input;
+  update public.markets set total_pool = total_pool + amount_input where id = market_id_input;
+end;
+$$;
+
+-- 判定の公開処理から resolve_market を呼べるようにする（先に ai100_judge.sql を実行済みの場合の修正）
+do $$
+begin
+  if to_regprocedure('public.publish_judgment(bigint)') is not null then
+    alter function public.publish_judgment(bigint) set search_path = public, pg_temp;
   end if;
 end $$;
 
@@ -51,6 +66,25 @@ begin
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke insert, update, delete, truncate on public.%I from public, anon, authenticated', t);
   end loop;
+end $$;
+
+-- サーバー専用の記録：ポリシーがないので読めないが、書き込み権限も外しておく
+do $$
+declare t text;
+begin
+  foreach t in array array['pdca_runs', 'pdca_daily_slots', 'x_posts', 'x_analysis'] loop
+    if to_regclass('public.' || t) is not null then
+      execute format('revoke all on public.%I from public, anon, authenticated', t);
+    end if;
+  end loop;
+end $$;
+
+-- 画像の追加はサーバーが発行する署名付き URL だけにする
+do $$
+begin
+  drop policy if exists "Public Upload" on storage.objects;
+exception when insufficient_privilege then
+  raise warning '画像のポリシーは権限不足で変更できませんでした';
 end $$;
 
 -- 公開データは誰でも閲覧のみ
@@ -78,7 +112,7 @@ begin
     select p.oid::regprocedure::text as sig, p.proname
     from pg_proc p
     where p.pronamespace = 'public'::regnamespace
-      and p.proname in ('resolve_market', 'create_market_with_options', 'place_bet')
+      and p.proname in ('resolve_market', 'resolve_market_multi', 'create_market_with_options', 'place_bet')
   loop
     execute format('revoke execute on function %s from public, anon', f.sig);
     if f.proname = 'place_bet' then

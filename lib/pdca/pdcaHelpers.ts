@@ -1,14 +1,8 @@
 import { getServiceSupabase } from './supabaseAdmin'
 import type { DraftMarket } from './draftMarket'
+import { jstDateString } from './jstDate'
 
-export function jstDateString(d = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Tokyo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d)
-}
+export { jstDateString }
 
 export function jstYesterdayString(d = new Date()): string {
   const j = new Date(d.toLocaleString('en-US', { timeZone: 'Asia/Tokyo' }))

@@ -13,8 +13,9 @@
     "generate:cron-secret": "node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\""
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.92.0",
+    "@anthropic-ai/sdk": "^0.137.0",
     "@supabase/supabase-js": "^2.89.0",
+    "@vercel/functions": "^4.0.10",
     "dotenv": "^17.4.2",
     "next": "^15.5.31",
     "react": "^19.0.0",

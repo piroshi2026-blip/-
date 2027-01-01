@@ -85,6 +85,8 @@ const actions: Record<string, (body: Body) => Promise<unknown>> = {
       market_id_input: requireId(id),
       winning_option_id: requireId(optionId),
     }))
+    // 手動で確定したので、承認待ちのAIの案は取り下げる
+    await getServiceSupabase().from('market_judgments').delete().eq('market_id', requireId(id)).eq('status', 'proposed')
   },
 
   async createCategory({ category }) {

@@ -1,5 +1,6 @@
 import type { TrendItem } from './fetchTrends'
 import Anthropic from '@anthropic-ai/sdk'
+import { jstDateString } from './jstDate'
 
 export type DraftMarket = {
   title: string
@@ -8,6 +9,8 @@ export type DraftMarket = {
   options: string[]
   endDays: number
   auto_resolve?: boolean
+  /** 結果がわかる見込みの日（YYYY-MM-DD） */
+  result_date?: string
 }
 
 /** 問いの判定基準（将来の予想の正誤をどう決めるか）。UI・自動生成の既定文。 */
@@ -80,7 +83,7 @@ function fallbackDraft(
   }
 }
 
-const SYSTEM_PROMPT_BASE = `あなたは予測市場アプリ「ヨソる」の名物企画編集長です。
+const buildBasePrompt = () => `あなたは予測市場アプリ「ヨソる」の名物企画編集長です。
 Polymarket・Kalshiのような「読んだ瞬間に予想したくなる」問いを作ります。
 目標はフォロワー獲得・新規ユーザー増加・X拡散。マーケティング視点を最優先にしてください。
 JSONのみ返してください。
@@ -108,16 +111,16 @@ JSONのみ返してください。
 
 見出し「石破首相が経済対策を発表」
 ❌「石破首相の経済対策は効果があるか？」← NG（曖昧）
-✅「石破政権、2026年内に内閣不信任案が可決されるか？」← OK（具体・драマチック）
+✅「石破政権、${new Date().getFullYear()}年内に内閣不信任案が可決されるか？」← OK（具体・драマチック）
 
 ━━━【Polymarket風・バズる理想タイトル例】━━━
 「大谷翔平、今季65本塁打の新記録を更新するか？」
-「ビットコイン、2026年末に2000万円を突破するか？」
-「日本代表、2026年W杯でベスト8進出なるか？」
+「ビットコイン、${new Date().getFullYear()}年末に2000万円を突破するか？」
+「日本代表、次のW杯でベスト8進出なるか？」
 「次の衆院選、自民党が単独過半数を失うか？」
-「日銀、2026年内にマイナス金利に逆戻りするか？」
+「日銀、${new Date().getFullYear()}年内にマイナス金利に逆戻りするか？」
 「藤井聡太、今年度全8タイトル防衛できるか？」
-「円相場、2026年内に1ドル120円を下回るか？」
+「円相場、${new Date().getFullYear()}年内に1ドル120円を下回るか？」
 
 ━━━【良い問いの5条件】━━━
 ① 具体的な数字・日付・人名・組織名が入っている（「ある程度」は絶対NG）
@@ -132,31 +135,31 @@ JSONのみ返してください。
 ・endDays はトレンド系・科学系なら14〜30日、速報系なら3〜7日で使い分ける
 
 [AIエージェント・テクノロジー]
-✅「AIエージェントが2026年末までに人間のソフトエンジニアを完全代替するか？」
-✅「Claude・GPT・Gemini、2026年内に国内シェア首位が入れ替わるか？」
-✅「生成AI、2026年内に日本の国家資格試験で合格点を取るか？」
+✅「AIエージェントが${new Date().getFullYear()}年末までに人間のソフトエンジニアを完全代替するか？」
+✅「Claude・GPT・Gemini、${new Date().getFullYear()}年内に国内シェア首位が入れ替わるか？」
+✅「生成AI、${new Date().getFullYear()}年内に日本の国家資格試験で合格点を取るか？」
 
 [宇宙・科学・核融合]
 ✅「ITER、2030年までに核融合の科学的実証に成功するか？」
 ✅「JAXA月探査、2027年末までに日本人初の月面着陸を達成できるか？」
-✅「SpaceX Starship、2026年内に有人火星周回飛行を実施するか？」
+✅「SpaceX Starship、${new Date().getFullYear()}年内に有人火星周回飛行を実施するか？」
 
 [芸術・文化・エンタメ]
-✅「AI作曲・AI絵画、2026年内に日本の主要音楽賞・美術賞を受賞するか？」
+✅「AI作曲・AI絵画、${new Date().getFullYear()}年内に日本の主要音楽賞・美術賞を受賞するか？」
 ✅「任天堂Switch 2、年内出荷台数1000万台を突破するか？」
 
 ━━━【ジャンル別・バズる問いの例（従来型）】━━━
 [スポーツ・MLB]
 ✅「大谷翔平、今シーズン通算300号本塁打を達成できるか？」
 ✅「村上宗隆は今季三冠王（打率・本塁打・打点）を獲れるか？」
-✅「日本代表は2026年W杯でベスト8以上に進めるか？」
+✅「日本代表は次のW杯でベスト8以上に進めるか？」
 
 [政治・社会]
 ✅「次の参院選、自民・公明の与党が過半数割れするか？」
-✅「2026年内に日本の首相が交代するか？」
+✅「${new Date().getFullYear()}年内に日本の首相が交代するか？」
 
 [経済・ビジネス]
-✅「日経平均、2026年内に5万円を超えるか？」
+✅「日経平均、${new Date().getFullYear()}年内に5万円を超えるか？」
 ✅「円相場、年内に1ドル120円を下回る円高が来るか？」
 
 ━━━【optionsの作り方】━━━
@@ -207,34 +210,35 @@ function extractJsonFromText(text: string): string {
   return text.trim()
 }
 
-const CLAUDE_JSON_SYSTEM = `あなたは予測市場「ヨソる」の編集長です。ニュース見出しをもとに「読んだ瞬間に予想したくなる問い」を作ります。
+const buildNewsPrompt = () => `あなたは予測市場「ヨソる」の編集長です。ニュース見出しをもとに「読んだ瞬間に予想したくなる問い」を作ります。
 JSONオブジェクト1つのみ返す。配列・コードブロック・説明文は不要。
 
 【最優先】見出しが示す「時代の変化・歴史的トレンド」を問いに昇華させること。
-AIエージェント・宇宙・核融合・クリーンエネルギー・医療革命・先端芸術など大局的テーマは積極的に活用し、endDays を長め（14〜30）に設定してよい。
+AIエージェント・宇宙・核融合・クリーンエネルギー・医療革命・先端芸術など大局的テーマは積極的に活用してよい。ただし結果が近いうちに出る節目（発表・打ち上げ・投票など）を問いにすること。
 
-【事実確認 - 厳守】現在は2026年5月。日本の選挙スケジュール：
-・参院選：2025年7月に実施済み。次回は2028年。「2026年参院選」は存在しない。
-・衆院選：2025年10月に実施済み。次回は2029年が目安。
-・都知事選：2026年7月予定。
-存在しない選挙・イベントをtitleに使うことは絶対禁止。不確かな場合は「〜が実現するか？」形式にすること。
+【事実確認 - 厳守】今日は${jstDateString()}。
+・選挙・大会・発売などの日程は、見出しや文脈情報から確かめられるものだけを使う。存在しない予定をtitleに使うことは絶対禁止。
+・すでに結果が出ていること、終わった年や大会を問いにしない。
+
+【結果が早く出ること】1〜2週間以内に結果がわかり、公式発表や報道で誰でも確かめられる題材を優先する。誰もが名前を知っている人物・作品・大会・数字を選ぶ。
 
 必須キー（すべて含めること）:
 title: 問いのタイトル。見出しそのままは禁止。具体的な数字・人名・期日を入れた「〜するか？」形式・60文字以内
 description: 判定基準1〜2文。「公式の公表・実績・主要報道を根拠に、運営判断で確定します。」趣旨を含む
 category: 利用可能なカテゴリ一覧から完全一致で1つ選ぶ
 options: ちょうど3つの選択肢（各15文字以内・体言止め）
-endDays: 3〜30の整数（AI/宇宙/科学/核融合は14〜30、速報系は3〜7）
+endDays: 3〜14の整数。結果が出る前に締め切ること
+result_date: 結果がわかる見込みの日（YYYY-MM-DD）。正解のない問いなら空文字
 auto_resolve: 【重要】以下のいずれかに該当する場合は true、それ以外は false
   - descriptionが「〜年のデータで判定」「〜年時点で」など、endDaysの期間内に入手できない将来データを根拠にしている
   - 嗜好・価値観・考え方を問う問い（「〜すべきか」「〜は正しいか」「好みはどちら」など）
   - 正誤が客観的事実で決まらない問い
 
 出力例（近い未来に結果が出る問い → auto_resolve: false）:
-{"title":"大谷翔平、今季65本塁打の新記録を更新するか？","description":"2026年シーズン終了時点の本塁打数で判定。公式記録を根拠に、運営判断で確定します。","category":"スポーツ","options":["更新する","届かず","怪我・規定変更で無効"],"endDays":7,"auto_resolve":false}
+{"title":"日経平均、来週末の終値は今週末を上回るか？","description":"東京証券取引所の終値で判定。公式の公表値を根拠に、運営判断で確定します。","category":"経済・投資","options":["上回る","下回る","取引停止など"],"endDays":5,"result_date":"${jstDateString(new Date(Date.now() + 8 * 86_400_000))}","auto_resolve":false}
 
 出力例（2028年以降のデータが必要 → auto_resolve: true）:
-{"title":"核融合発電、2030年までに商用化されるか？","description":"2030年時点の商用炉稼働データで判定します。","category":"テクノロジー","options":["商用化成功","研究段階止まり","別方式で実現"],"endDays":30,"auto_resolve":true}`
+{"title":"核融合発電、2030年までに商用化されるか？","description":"2030年時点の商用炉稼働データで判定します。","category":"テクノロジー","options":["商用化成功","研究段階止まり","別方式で実現"],"endDays":14,"result_date":"","auto_resolve":true}`
 
 async function callClaudeForDraft(userContent: string, systemPrompt?: string): Promise<Partial<DraftMarket>> {
   const key = process.env.ANTHROPIC_API_KEY?.trim()
@@ -245,7 +249,7 @@ async function callClaudeForDraft(userContent: string, systemPrompt?: string): P
   const msg = await client.messages.create({
     model,
     max_tokens: 1024,
-    system: systemPrompt ?? CLAUDE_JSON_SYSTEM,
+    system: systemPrompt ?? buildNewsPrompt(),
     messages: [{ role: 'user', content: userContent }],
   })
   const textBlock = msg.content.find((b) => b.type === 'text')
@@ -332,14 +336,14 @@ JSONオブジェクト1つのみ返す。配列・コードブロック・説明
 
 必須キー:
 title: 問いのタイトル。60文字以内・「〜すべきか？」「〜はどうなるか？」「〜は正当化されるか？」形式
-description: 判定基準1〜2文。「公式の公表・実績・主要報道・社会的コンセンサスを根拠に、運営判断で確定します。」趣旨を含む
+description: 「正解のない問いです。締切後に票の内訳と論点を公表し、ポイントは返却します。」とそのまま書く
 category: 利用可能なカテゴリ一覧から完全一致で1つ選ぶ
 options: 3つの選択肢（各15文字以内・体言止め）。賛成/反対/条件付き、または三択の価値観対立を表現
-endDays: 哲学・社会テーマは30、科学・技術予測は90〜180（3〜180の整数）
+endDays: 7〜14の整数
 auto_resolve: 哲学・価値観・嗜好・社会テーマは常に true（客観的な正誤が1年以内に出ないため）
 
 出力例:
-{"title":"AIとロボットが労働を代替すると社会は豊かになるか？","description":"参加者の投票結果で判定するアンケート型問いです。","category":"テクノロジー","options":["豊かになる","格差が拡大する","人間の役割が変わる"],"endDays":30,"auto_resolve":true}`
+{"title":"AIとロボットが労働を代替すると社会は豊かになるか？","description":"正解のない問いです。締切後に票の内訳と論点を公表し、ポイントは返却します。","category":"テクノロジー","options":["豊かになる","格差が拡大する","人間の役割が変わる"],"endDays":14,"auto_resolve":true}`
 
 export async function draftMarketFromTrend(
   item: TrendItem,
@@ -384,7 +388,7 @@ export async function draftMarketFromTrend(
     userContent = `${hintPrefix}利用可能な category（このいずれかと完全一致）: ${catList}\n\n議論テーマ（これをベースに問いを作ること。タイトルはより鋭く磨くこと）:\n${item.title}${hintNote}${recentBlock}`
   } else {
     // ニュースモード（従来）
-    systemPrompt = CLAUDE_JSON_SYSTEM
+    systemPrompt = buildNewsPrompt()
     const flavorNote =
       flavor === 'mlb'
         ? '\nこの見出しは大谷翔平・ドジャース、村上宗隆・鈴木誠也・今永 など、メジャーリーグの日本人選手・球団に関するスポーツ予想です。category は「スポーツ」が利用可能なら優先してください。'
@@ -415,7 +419,7 @@ export async function draftMarketFromTrend(
           temperature: 0.4,
           response_format: { type: 'json_object' },
           messages: [
-            { role: 'system', content: SYSTEM_PROMPT_BASE },
+            { role: 'system', content: buildBasePrompt() },
             { role: 'user', content: userContent },
           ],
         }),
@@ -466,6 +470,7 @@ export async function draftMarketFromTrend(
     category: pickCategory(String(parsed.category || defaultCategory)),
     options: optsRaw.length >= 3 ? optsRaw.slice(0, 3) : fallbackDraft(item.title, defaultCategory, opts).options,
     endDays,
+    result_date: typeof parsed.result_date === 'string' ? parsed.result_date : undefined,
     // テーマ型は常にアンケート型。ニュース型はClaude判定+日付整合性チェックで決定
     auto_resolve: item.isTheme
       ? true

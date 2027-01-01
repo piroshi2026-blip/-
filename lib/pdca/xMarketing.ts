@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { getServiceSupabase } from './supabaseAdmin'
 import { postPromotionTweet, isAutoPostEnabled } from './postX'
+import { announceNextResult } from '../xbot/resultAnnounce'
 
 const SITE_URL = process.env.PDCA_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_SITE_URL || 'https://minna-eta.vercel.app'
 
@@ -104,42 +105,6 @@ export async function generateNewMarketTweet(title: string, category: string): P
   return callClaude(prompt)
 }
 
-export async function generateResultTweet(
-  title: string,
-  winnerOption: string,
-  topPredictors: string[],
-  odds: number
-): Promise<string> {
-  const angle = PHILOSOPHY_ANGLES[Math.floor(Math.random() * PHILOSOPHY_ANGLES.length)]
-  const style = TWEET_STYLES[Math.floor(Math.random() * TWEET_STYLES.length)]
-
-  const prompt = `あなたは予測市場アプリ「ヨソる」の公式Xアカウントの中の人です。
-問いの結果が確定したので発表投稿を書いてください。
-
-問い: 「${title}」
-結果: 「${winnerOption}」
-倍率: ${odds}倍
-サイト: ${SITE_URL}
-
-今回の投稿の切り口: ${angle}
-文体スタイル: ${style}
-
-ルール:
-- 280文字以内
-- 毎回まったく違う切り口で書く。パターン化・テンプレ化NG
-- 結果発表だけでなく「この結果が示す社会の動き・世の中の流れ」への一言考察を自然に入れる
-- 「みんなの予測が集まって、世の中の縮図が見えた」という感覚を出す
-- 的中した人へのさりげない称賛
-- 次の問いへ誘導
-- #ヨソる + 関連タグ1〜2個
-- URLを末尾に
-- 絵文字は2個まで
-
-投稿文のみ出力（説明不要）:`
-
-  return callClaude(prompt)
-}
-
 export async function generateEducationTweet(): Promise<string> {
   const topic = EDUCATION_TOPICS[Math.floor(Math.random() * EDUCATION_TOPICS.length)]
   const angle = PHILOSOPHY_ANGLES[Math.floor(Math.random() * PHILOSOPHY_ANGLES.length)]
@@ -199,7 +164,7 @@ ${marketLine}
 }
 
 export async function generateEngagementTweet(markets: { title: string; topOption: string; topPct: number }[]): Promise<string> {
-  const marketList = markets.slice(0, 3).map(m => `• ${m.title}（現在${m.topPct}%が「${m.topOption}」予想）`).join('\n')
+  const marketList = markets.slice(0, 3).map(m => `• ${m.title}（AI100人のうち${m.topPct}人が「${m.topOption}」と予想）`).join('\n')
   const angle = PHILOSOPHY_ANGLES[Math.floor(Math.random() * PHILOSOPHY_ANGLES.length)]
   const style = TWEET_STYLES[Math.floor(Math.random() * TWEET_STYLES.length)]
 
@@ -216,7 +181,7 @@ ${marketList}
 ルール:
 - 280文字以内
 - 毎回まったく異なる表現で。お決まりの呼びかけ文NG
-- 「今これだけの人が〜と予測している」というデータから社会の空気感・集合知を読み取る視点を入れる
+- 数字は「AI100人の予想」であることを必ず明記し、人間の投票や世論のように書かない
 - 「あなたはどう読む？」という個人の考えへの問いかけ
 - 自分の考えを持つことが世界理解につながる、というメッセージをさりげなく
 - #ヨソる + 関連タグ1〜2個
@@ -256,21 +221,8 @@ export async function executeXMarketingPost(type: TweetType): Promise<{
       }
 
       case 'result_announce': {
-        const { data: resolved } = await sb
-          .from('markets')
-          .select('title, result_option_id, total_pool, market_options(id, name, pool)')
-          .eq('is_resolved', true)
-          .order('created_at', { ascending: false })
-          .limit(1)
-        if (resolved?.[0]) {
-          const m = resolved[0] as any
-          const winner = m.market_options?.find((o: any) => o.id === m.result_option_id)
-          if (winner) {
-            const odds = m.total_pool > 0 ? (m.total_pool / Math.max(winner.pool, 1)) : 1
-            text = await generateResultTweet(m.title, winner.name, [], Math.round(odds * 10) / 10)
-          }
-        }
-        break
+        const posted = await announceNextResult()
+        return { type, text: posted.text ?? '', tweetId: posted.tweetId, error: posted.skipped ?? null }
       }
 
       case 'education': {
@@ -283,7 +235,8 @@ export async function executeXMarketingPost(type: TweetType): Promise<{
           .from('markets')
           .select('title')
           .eq('is_resolved', false)
-          .order('total_pool', { ascending: false })
+          .gt('end_date', new Date().toISOString())
+          .order('created_at', { ascending: false })
           .limit(1)
         const trendTitle = popular?.[0]?.title || '予測市場'
         const keyword = trendTitle.slice(0, 15)
@@ -292,20 +245,18 @@ export async function executeXMarketingPost(type: TweetType): Promise<{
       }
 
       case 'engagement': {
-        const { data: hot } = await sb
+        const { data: open } = await sb
           .from('markets')
-          .select('title, total_pool, market_options(name, pool)')
+          .select('title, market_options(id, name), ai_market_summary!inner(counts)')
           .eq('is_resolved', false)
-          .gt('total_pool', 0)
-          .order('total_pool', { ascending: false })
+          .gt('end_date', new Date().toISOString())
+          .order('created_at', { ascending: false })
           .limit(3)
-        if (hot && hot.length > 0) {
-          const markets = hot.map((m: any) => {
-            const topOpt = m.market_options?.reduce((a: any, b: any) => b.pool > a.pool ? b : a, m.market_options[0])
-            return { title: m.title, topOption: topOpt?.name || '', topPct: Math.round((topOpt?.pool || 0) / (m.total_pool || 1) * 100) }
-          })
-          text = await generateEngagementTweet(markets)
-        }
+        const markets = (open ?? []).map((m: any) => {
+          const [topId, votes] = (Object.entries(m.ai_market_summary.counts) as [string, number][]).sort((a, b) => b[1] - a[1])[0]
+          return { title: m.title, topOption: m.market_options.find((o: any) => String(o.id) === topId)?.name ?? '', topPct: votes }
+        })
+        if (markets.length > 0) text = await generateEngagementTweet(markets)
         break
       }
     }

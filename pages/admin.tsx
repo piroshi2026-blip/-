@@ -1,11 +1,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
+import { JudgePanel } from '../components/JudgePanel'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
 
 export default function Admin() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [passInput, setPassInput] = useState('')
-  const [activeTab, setActiveTab] = useState<'markets' | 'categories' | 'users' | 'config' | 'pdca' | 'gacha' | 'proposals'>('markets')
+  const [activeTab, setActiveTab] = useState<'markets' | 'categories' | 'users' | 'config' | 'pdca' | 'gacha' | 'proposals' | 'judge'>('markets')
   const [markets, setMarkets] = useState<any[]>([])
   /** '' = すべて表示 */
   const [marketCategoryFilter, setMarketCategoryFilter] = useState<string>('')
@@ -605,22 +606,6 @@ export default function Admin() {
     if (await mutate('updateConfig', { id: siteConfig.id, config: siteConfig }, '保存')) alert('保存完了')
   }
 
-  async function handleBulkSakura() {
-    if (!confirm('投票数0の問い全件にサクラ投票（各150pt）を即時適用します。よろしいですか？')) return
-    const res = await fetch('/api/admin/bulk-sakura', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    })
-    const data = await res.json()
-    if (data.ok) {
-      alert(`🌸 完了: ${data.applied}件の問いにサクラ投票しました`)
-      fetchData()
-    } else {
-      alert('エラー: ' + (data.error || '不明'))
-    }
-  }
-
   async function handleUpdateCategory(id: number, updates: any) { await mutate('updateCategory', { id, category: updates }, 'カテゴリ更新') }
   async function handleAddCategory() {
     if (!newCategory.name) return
@@ -714,6 +699,7 @@ export default function Admin() {
 
       <div style={{ display: 'flex', gap: '2px', marginBottom: '10px', borderRadius:'10px', overflowX: 'auto', WebkitOverflowScrolling: 'touch' } as React.CSSProperties}>
         <button onClick={() => setActiveTab('markets')} style={{...s.tab(activeTab === 'markets'), flex: '1 0 auto'}}>問い管理</button>
+        <button onClick={() => setActiveTab('judge')} style={{...s.tab(activeTab === 'judge'), flex: '1 0 auto'}}>⚖️ 判定</button>
         <button onClick={() => setActiveTab('gacha')} style={{...s.tab(activeTab === 'gacha'), flex: '1 0 auto', background: activeTab === 'gacha' ? '#f59e0b' : '#fef3c7', color: activeTab === 'gacha' ? '#fff' : '#92400e'}}>🎰 ガチャ</button>
         <button onClick={() => setActiveTab('categories')} style={{...s.tab(activeTab === 'categories'), flex: '1 0 auto'}}>カテゴリ</button>
         <button onClick={() => setActiveTab('users')} style={{...s.tab(activeTab === 'users'), flex: '1 0 auto'}}>ユーザー</button>
@@ -858,7 +844,7 @@ export default function Admin() {
               {isOverdue && (
                 <div style={{ marginTop: '10px', padding: '10px 12px', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: '8px' }}>
                   <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#c2410c', marginBottom: '8px' }}>
-                    票の内訳（合計 {totalPool.toLocaleString()} pt）― ワンクリックで確定
+                    ポイントの内訳（過去のサクラ分を含む・合計 {totalPool.toLocaleString()} pt）― ワンクリックで確定
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                     {opts.map((opt: any, i: number) => {
@@ -1000,25 +986,6 @@ export default function Admin() {
                   )}
 
                   <button onClick={handleUpdateMarket} style={{...s.btn, width:'100%', background:'#10b981'}}>保存</button>
-                  <button
-                    onClick={async () => {
-                      if (!confirm('この問いに傾斜付きサクラ投票（計150pt）しますか？\n人気がありそうな選択肢に多めに配分されます。')) return
-                      try {
-                        const res = await fetch('/api/admin/sakura-vote', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ marketId: editingId, totalAmount: 150 }),
-                        })
-                        const data = await res.json()
-                        if (data.ok) {
-                          const dist = data.distribution.map((d: any) => `${d.name}: +${d.added}pt`).join('\n')
-                          alert(`🌸 サクラ投票完了: 計${data.totalAdded}pt\n\n${dist}`)
-                          fetchData()
-                        } else alert('エラー: ' + (data.error || '不明'))
-                      } catch (e) { alert('エラー: ' + (e instanceof Error ? e.message : String(e))) }
-                    }}
-                    style={{...s.btn, width:'100%', background:'#ec4899', marginTop:'8px', fontSize:'12px'}}
-                  >🌸 サクラ投票（傾斜付き計150pt）</button>
                   <button onClick={() => setEditingId(null)} style={{...s.btn, width:'100%', background:'#9ca3af', marginTop:'8px'}}>キャンセル</button>
                 </div>
               )}
@@ -1308,29 +1275,6 @@ export default function Admin() {
                 {pdcaRunning ? '⏳ 実行中…' : '▶ 今すぐ1問投稿'}
               </button>
             </div>
-            <div style={{ marginTop: '10px', borderTop: '1px solid #e2e8f0', paddingTop: '10px' }}>
-              <button
-                disabled={pdcaRunning}
-                onClick={async () => {
-                  setPdcaRunning(true); setPdcaResult(null)
-                  try {
-                    const res = await fetch('/api/admin/trigger-x-reply', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({}),
-                    })
-                    setPdcaResult(await res.json())
-                  } catch (e) { setPdcaResult({ error: e instanceof Error ? e.message : String(e) }) }
-                  setPdcaRunning(false)
-                }}
-                style={{ ...s.btn, background: pdcaRunning ? '#9ca3af' : '#0891b2', width: '100%' }}
-              >
-                {pdcaRunning ? '⏳ 実行中…' : '💬 リプライ試験実行（1件）'}
-              </button>
-              <p style={{ fontSize: '11px', color: '#94a3b8', margin: '4px 0 0' }}>
-                アクティブな問いのキーワードでXを検索し、関連ツイートに1件リプライします。結果はログに表示されます。
-              </p>
-            </div>
           </div>
 
           {pdcaResult != null && (
@@ -1341,35 +1285,6 @@ export default function Admin() {
               </pre>
             </div>
           )}
-
-          {/* 自動判定 */}
-          <div style={{ padding: '16px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: '10px', marginTop: '20px' }}>
-            <strong style={{ fontSize: '14px' }}>📊 アンケート型 自動判定</strong>
-            <p style={{ fontSize: '12px', color: '#64748b', margin: '6px 0 12px' }}>
-              アンケート型（auto_resolve=true）かつ締切を過ぎた問いを、最多票の選択肢で自動確定します。
-            </p>
-            <button
-              onClick={async () => {
-                setPdcaRunning(true); setPdcaResult(null)
-                try {
-                  const res = await fetch('/api/admin/auto-resolve', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({}),
-                  })
-                  const data = await res.json()
-                  setPdcaResult(data)
-                  if (data.resolved > 0) { alert(`${data.resolved}件を自動判定しました`); fetchData() }
-                  else alert(data.message || '自動判定対象なし')
-                } catch (e) { setPdcaResult({ error: e instanceof Error ? e.message : String(e) }) }
-                setPdcaRunning(false)
-              }}
-              disabled={pdcaRunning}
-              style={{ ...s.btn, background: pdcaRunning ? '#9ca3af' : '#6366f1' }}
-            >
-              {pdcaRunning ? '⏳ 処理中…' : '📊 今すぐ自動判定を実行'}
-            </button>
-          </div>
 
           {/* X マーケティング自動投稿 */}
           <div style={{ padding: '16px', background: '#fff', border: '1px solid #e0e7ff', borderRadius: '10px', marginTop: '20px' }}>
@@ -1706,6 +1621,8 @@ CREATE POLICY "select_own" ON user_proposals FOR SELECT TO authenticated USING (
         </section>
       )}
 
+      {activeTab === 'judge' && <JudgePanel onPublished={fetchData} />}
+
       {activeTab === 'config' && (
         <section style={{ background: '#f8fafc', padding: '24px', borderRadius: '16px' }}>
           <h3>📢 サイト設定・𝕏投稿テンプレート</h3>
@@ -1726,10 +1643,6 @@ CREATE POLICY "select_own" ON user_proposals FOR SELECT TO authenticated USING (
             <textarea value={siteConfig.share_text_base} onChange={e => setSiteConfig({...siteConfig, share_text_base: e.target.value})} placeholder="𝕏投稿文" style={{...s.inp, height:'80px'}} />
           </div>
           <button onClick={handleUpdateConfig} style={{...s.btn, background: '#10b981', width:'100%'}}>サイト設定を保存</button>
-          <hr style={{margin:'20px 0', border:'none', borderTop:'1px solid #e2e8f0'}} />
-          <h4 style={{margin:'0 0 8px', fontSize:'14px'}}>🌸 サクラ投票</h4>
-          <p style={{fontSize:'12px', color:'#666', margin:'0 0 10px'}}>投票数0の問い全件に今すぐサクラ投票（各150pt）を適用します。通常は問い作成から30〜90分後に自動適用されます。</p>
-          <button onClick={handleBulkSakura} style={{...s.btn, background: '#ec4899', width:'100%'}}>🌸 未投票の問いに一括サクラ投票</button>
         </section>
       )}
     </div>
