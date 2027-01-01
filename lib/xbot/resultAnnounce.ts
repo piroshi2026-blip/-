@@ -1,0 +1,68 @@
+import { isAutoPostEnabled, postPromotionTweet } from '../pdca/postX'
+import { getPublicBaseUrl } from '../pdca/pdcaHelpers'
+import { getServiceSupabase } from '../pdca/supabaseAdmin'
+import type { JudgmentKind } from '../judge/rules'
+
+const FRESH_DAYS = 3
+
+type Row = {
+  id: number
+  kind: JudgmentKind
+  is_followup: boolean
+  option_id: number | null
+  markets: {
+    title: string
+    market_options: { id: number; name: string }[]
+    ai_market_summary: { counts: Record<string, number>; total: number } | null
+  }
+}
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+/** 事実を取り違えないよう、文面はAIに書かせず決まった形で作る */
+export function buildResultTweet(row: Row, baseUrl: string): string {
+  const { title, market_options, ai_market_summary: ai } = row.markets
+  const name = (id: number | null) => market_options.find(o => o.id === id)?.name ?? ''
+  const head = row.kind === 'opinion' ? '🗳️【みんなの意見・締切】'
+    : row.kind === 'ai_verdict' ? '🤖【AI判定】本当の結果は後日答え合わせ'
+      : row.is_followup ? '📣【答え合わせ】' : '✅【結果確定】'
+  const lines = [head, `「${cut(title, 50)}」`, '']
+  if (row.kind !== 'opinion') lines.push(`→ ${cut(name(row.option_id), 24)}`)
+  if (ai) {
+    if (row.kind === 'confirmed') {
+      const hit = ai.counts[String(row.option_id)] ?? 0
+      lines.push(`AI${ai.total}人のうち的中は${hit}人${hit < ai.total / 3 ? '。AIの予想は外れました！' : ''}`)
+    } else {
+      const [topId, n] = Object.entries(ai.counts).sort((a, b) => b[1] - a[1])[0]
+      lines.push(`AI${ai.total}人の最多は「${cut(name(Number(topId)), 20)}」${n}人`)
+    }
+  }
+  lines.push('', baseUrl ? `理由はこちら ${baseUrl}` : '理由はヨソるで', '#ヨソる')
+  return lines.join('\n')
+}
+
+/** 公開から3日以内で、まだXに出していない結果を1件投稿する */
+export async function announceNextResult(): Promise<{ tweetId: string | null; text?: string; skipped?: string }> {
+  if (!isAutoPostEnabled()) return { tweetId: null, skipped: 'X投稿が無効' }
+  const sb = getServiceSupabase()
+  const { data, error } = await sb
+    .from('market_judgments')
+    .select('id, kind, is_followup, option_id, markets(title, market_options(id, name), ai_market_summary(counts, total))')
+    .eq('status', 'published')
+    .neq('kind', 'undeterminable')
+    .is('announced_at', null)
+    .gt('published_at', new Date(Date.now() - FRESH_DAYS * 86_400_000).toISOString())
+    .order('published_at', { ascending: false })
+    .limit(1)
+  if (error) throw new Error(error.message)
+  const row = (data as unknown as Row[])[0]
+  if (!row) return { tweetId: null, skipped: '発表する結果なし' }
+
+  // 二重投稿を防ぐため、投稿する前に印をつける
+  const claim = await sb.from('market_judgments').update({ announced_at: new Date().toISOString() }).eq('id', row.id).is('announced_at', null).select('id')
+  if (claim.error) throw new Error(claim.error.message)
+  if (claim.data.length === 0) return { tweetId: null, skipped: '投稿済み' }
+  const text = buildResultTweet(row, getPublicBaseUrl())
+  const { id } = await postPromotionTweet(text)
+  return { tweetId: id, text }
+}

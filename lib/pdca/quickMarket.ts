@@ -1,5 +1,5 @@
 import { MLB_TOPIC_RE } from './fetchTrends'
-import { draftMarketFromTrend } from './draftMarket'
+import { draftMarketFromTrend, type DraftMarket } from './draftMarket'
 import { fetchMarketImage } from './fetchImage'
 import {
   insertMarket,
@@ -10,6 +10,17 @@ import {
 import { getServiceSupabase } from './supabaseAdmin'
 import { formatWorldContextForPrompt } from './fetchContext'
 import { preloadDraftData, type PreloadedDraftData } from './generateDraft'
+
+/** 正解のない意見の問いを選ぶ割合。結果発表がある問いを中心にする。 */
+const THEME_RATIO = 0.15
+
+/** AIが示した結果判明日を使う。締切から1年以内の日付でなければ、タイトルと締切から決める。 */
+function pickResolutionDate(draft: DraftMarket, endDate: Date): Date {
+  const stated = new Date(`${draft.result_date}T14:00:00.000Z`)
+  const wait = stated.getTime() - endDate.getTime()
+  if (wait >= 0 && wait <= 366 * 86_400_000) return stated
+  return resolveResolutionDate(draft.title, endDate)
+}
 
 /**
  * タイトルに「YYYY年」が含まれ、かつその年が現在〜1年後の範囲なら
@@ -50,7 +61,12 @@ export async function createQuickMarket(preloaded?: PreloadedDraftData, skipImag
   const worldContext = formatWorldContextForPrompt(worldCtx)
 
   // ランダムにアイテムを選ぶ（重複なら別のアイテムで1回リトライ）
-  const pickItem = () => pool[Math.floor(Math.random() * pool.length)]
+  const themes = pool.filter(i => i.isTheme)
+  const news = pool.filter(i => !i.isTheme)
+  const pickItem = () => {
+    const from = news.length === 0 || (themes.length > 0 && Math.random() < THEME_RATIO) ? themes : news
+    return from[Math.floor(Math.random() * from.length)]
+  }
   let item = pickItem()
   if (isTooSimilar(item.title, recentTitles)) {
     const alt = pickItem()
@@ -109,7 +125,7 @@ export async function createQuickMarket(preloaded?: PreloadedDraftData, skipImag
   if (insertOk && marketId) {
     const endDate = new Date()
     endDate.setDate(endDate.getDate() + draft.endDays)
-    const resolutionDate = resolveResolutionDate(draft.title, endDate)
+    const resolutionDate = pickResolutionDate(draft, endDate)
     const updateData: Record<string, unknown> = {
       source_url: item.link ?? null,
       source_title: item.title ?? null,

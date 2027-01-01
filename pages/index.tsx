@@ -1,6 +1,17 @@
 import { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
+import { AiRanking } from '../components/AiRanking'
+import { ForecastPanel } from '../components/ForecastPanel'
+import { JudgmentBox } from '../components/JudgmentBox'
+import { judgePlan } from '../lib/judge/rules'
+import { loadAiSummaries, loadHumanVotes, loadRecentJudgments, type AiSummary, type HumanVotes, type PublicJudgment } from '../lib/publicForecast'
 import { supabase, isSupabaseConfigured } from '../lib/supabaseClient'
+
+const PLAN_TEXT = {
+  fact: '📅 判定日以降に、公式発表や報道で結果を確定します',
+  ai_then_fact: '🤖 結果が出るのは先なので、締切時にAIが判定してポイントを精算します。本当の結果は後日「答え合わせ」で発表します',
+  opinion: '🗳️ 正解のない問いです。締切後に論点を公開し、ポイントは返却します',
+}
 
 export default function Home() {
   const [activeTab, setActiveTab] = useState<'home' | 'ranking' | 'mypage' | 'info' | 'submit'>('home')
@@ -18,7 +29,10 @@ export default function Home() {
   const [activeCategory, setActiveCategory] = useState('すべて')
   const [searchQuery, setSearchQuery] = useState('')
 
-  const [sortBy, setSortBy] = useState<'new' | 'deadline' | 'popular' | 'judging' | 'random'>('new')
+  const [sortBy, setSortBy] = useState<'new' | 'deadline' | 'popular' | 'results' | 'judging' | 'random'>('new')
+  const [aiSummaries, setAiSummaries] = useState<Record<string, AiSummary>>({})
+  const [humanVotes, setHumanVotes] = useState<HumanVotes>({})
+  const [judgments, setJudgments] = useState<Record<string, PublicJudgment[]>>({})
   const [shakeTitle, setShakeTitle] = useState(false)
 
   const [voteAmount, setVoteAmount] = useState(100)
@@ -37,36 +51,41 @@ export default function Home() {
       if (m.resolution_date) return new Date(m.resolution_date)
       const d = new Date(m.end_date); d.setDate(d.getDate() + 21); return d
     }
-    let query = supabase.from('markets').select('*, market_options(*)')
-    if (sortBy === 'new' || sortBy === 'random') query = query.order('created_at', { ascending: false })
-    else if (sortBy === 'deadline') query = query.order('end_date', { ascending: true })
-    else if (sortBy === 'popular') query = query.order('total_pool', { ascending: false })
-    else if (sortBy === 'judging') query = query.order('end_date', { ascending: true })
-    const { data } = await query
-    if (data) {
-      let sortedData = data
-      if (sortBy === 'judging') {
-        sortedData = data
-          .filter(m => !m.is_resolved && new Date(m.end_date) <= new Date())
-          .sort((a, b) => getEffResDate(a).getTime() - getEffResDate(b).getTime())
-      } else if (sortBy === 'random') {
-        sortedData = [...data].sort(() => Math.random() - 0.5)
-      } else if (sortBy === 'deadline') {
-        const now = new Date()
-        sortedData = data
-          .filter(m => m.is_resolved || new Date(m.end_date) > now)
-          .sort((a, b) => {
-            if (a.is_resolved !== b.is_resolved) return a.is_resolved ? 1 : -1
-            return getEffResDate(a).getTime() - getEffResDate(b).getTime()
-          })
-      } else {
-        sortedData = data.sort((a, b) => {
-          if (a.is_resolved === b.is_resolved) return 0;
-          return a.is_resolved ? 1 : -1;
-        })
-      }
-      setMarkets(sortedData.map((m: any) => ({ ...m, market_options: m.market_options.sort((a: any, b: any) => a.id - b.id) })))
+    const [votes, recent] = await Promise.all([loadHumanVotes(), loadRecentJudgments(200)])
+    const voterCount = (id: number) => Object.values(votes[id] ?? {}).reduce((a, b) => a + b, 0)
+    const byMarket: Record<string, PublicJudgment[]> = {}
+    for (const j of [...recent].reverse()) (byMarket[j.market_id] ??= []).push(j)
+
+    const now = new Date().toISOString()
+    const base = () => supabase.from('markets').select('*, market_options(*)')
+    let rows: any[] = []
+    if (sortBy === 'results') {
+      const ids = [...new Set(recent.map(j => j.market_id))]
+      const [judged, old] = await Promise.all([
+        ids.length > 0 ? base().in('id', ids) : Promise.resolve({ data: [] as any[] }),
+        base().eq('is_resolved', true).not('result_option_id', 'is', null).order('end_date', { ascending: false }).limit(50),
+      ])
+      rows = [
+        ...(judged.data ?? []).sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)),
+        ...(old.data ?? []).filter(m => !ids.includes(m.id)),
+      ]
+    } else if (sortBy === 'judging') {
+      const { data } = await base().eq('is_resolved', false).lte('end_date', now).order('end_date', { ascending: false }).limit(300)
+      rows = (data ?? []).sort((a, b) => getEffResDate(a).getTime() - getEffResDate(b).getTime())
+    } else {
+      const { data } = await base().eq('is_resolved', false).gt('end_date', now).order('created_at', { ascending: false })
+      rows = data ?? []
+      if (sortBy === 'random') rows.sort(() => Math.random() - 0.5)
+      else if (sortBy === 'deadline') rows.sort((a, b) => a.end_date.localeCompare(b.end_date))
+      else if (sortBy === 'popular') rows.sort((a, b) => voterCount(b.id) - voterCount(a.id))
     }
+    const ai = await loadAiSummaries(rows.map(m => m.id))
+    // 判定待ちには、人かAIの票がある問いだけを出す
+    if (sortBy === 'judging') rows = rows.filter(m => voterCount(m.id) > 0 || ai[m.id])
+    setHumanVotes(votes)
+    setAiSummaries(ai)
+    setJudgments(byMarket)
+    setMarkets(rows.map((m: any) => ({ ...m, market_options: m.market_options.sort((a: any, b: any) => a.id - b.id) })))
   }, [sortBy])
 
   const initUserData = useCallback(async (userId: string) => {
@@ -174,7 +193,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
 
       <header>
         <div style={{textAlign:'center', margin:'6px 0 4px', position:'relative', padding:'8px 0'}}>
-          <div style={{position:'absolute', top:0, left:'50%', transform:'translateX(-50)', width:'200px', height:'100%', background:'radial-gradient(circle, rgba(139,92,246,0.1) 0%, transparent 70%)', pointerEvents:'none'}} />
+          <div style={{position:'absolute', top:0, left:'50%', transform:'translateX(-50%)', width:'200px', height:'100%', background:'radial-gradient(circle, rgba(139,92,246,0.1) 0%, transparent 70%)', pointerEvents:'none'}} />
           <h1 onClick={() => { setShakeTitle(true); fetchMarkets(); setTimeout(() => setShakeTitle(false), 800) }} style={{cursor:'pointer', fontSize:'32px', fontWeight:'900', background:'linear-gradient(135deg, #2563eb, #7c3aed, #ec4899, #f59e0b)', backgroundSize:'200% 200%', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent', margin:0, display:'inline-block', animation: shakeTitle ? 'bounce 0.6s ease' : 'gradientShift 4s ease infinite'}}>🔮 {config.site_title}(予測マーケット)</h1>
           <div style={{fontSize:'11px', color:'#a78bfa', fontWeight:'bold', letterSpacing:'1px', marginTop:'2px'}}>{config.site_description || '✨ 未来をヨソって(予想して)楽しもう ✨'}</div>
         </div>
@@ -188,7 +207,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
             </div>
             <div style={{display:'grid', gridTemplateColumns:'repeat(6, 1fr)', gap:'3px', margin:'4px 0'}}>{dbCategories.map(c => <button key={c.name} onClick={() => setActiveCategory(c.name)} style={{padding:'5px 0', fontSize:'9px', fontWeight:'bold', background:activeCategory===c.name?'#1f2937':'#fff', color:activeCategory===c.name?'#fff':'#64748b', border:'1px solid #e2e8f0', borderRadius:'6px'}}>{c.name}</button>)}</div>
             <div style={{display:'flex', justifyContent:'center', gap:'5px', overflowX:'auto', whiteSpace:'nowrap', padding:'2px 0'}}>{[
-              {k:'new',l:'✨新着'},{k:'deadline',l:'⏰締切'},{k:'popular',l:'🔥人気'},{k:'judging',l:'⚖️判定中'},{k:'random',l:'🎲ガチャ'}
+              {k:'new',l:'✨新着'},{k:'deadline',l:'⏰締切'},{k:'popular',l:'🔥人気'},{k:'results',l:'📣結果'},{k:'judging',l:'⚖️判定中'},{k:'random',l:'🎲ガチャ'}
             ].map(({k,l}) => <button key={k} onClick={() => { setSortBy(k as any); if(k==='random') fetchMarkets() }} style={{padding:'5px 10px', borderRadius:'20px', border:'none', background:sortBy===k?'#3b82f6':'#e2e8f0', color:sortBy===k?'#fff':'#64748b', fontSize:'11px', fontWeight:'bold', transition:'all 0.15s', flexShrink:0}}>{l}</button>)}</div></>
         )}
       </header>
@@ -202,15 +221,15 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
           const minsLeft = Math.floor((msLeft % 3600000) / 60000)
           const resDate = m.resolution_date ? new Date(m.resolution_date) : null
           const resDays = resDate ? Math.ceil((resDate.getTime() - new Date().getTime()) / 86400000) : null
-          const isPopular = m.total_pool > 1000
+          const voters = humanVotes[m.id] ?? {}
+          const isPopular = Object.values(voters).reduce((a, b) => a + b, 0) >= 10
+          const ai = aiSummaries[m.id]
+          const marketJudgments = judgments[m.id] ?? []
           const isUrgent = active && days <= 2
           const isVeryUrgent = active && msLeft > 0 && msLeft < 86400000
           const catColor = categoryMeta[m.category]?.color || '#374151'
-          const topOpt = m.market_options.reduce((a: any, b: any) => (b.pool > a.pool ? b : a), m.market_options[0])
-          const topPct = topOpt ? Math.round((topOpt.pool / (m.total_pool || 1)) * 100) : 0
-          const optColors = ['#3b82f6', '#ef4444', '#10b981']
           return (
-            <div key={m.id} style={{borderRadius:'20px', marginBottom:'14px', border: isUrgent ? '2px solid #ef4444' : '1px solid #e2e8f0', overflow:'hidden', background:'#fff', boxShadow:'0 2px 8px rgba(0,0,0,0.06)', opacity: m.is_resolved ? 0.75 : 1}}>
+            <div key={m.id} style={{borderRadius:'20px', marginBottom:'14px', border: isUrgent ? '2px solid #ef4444' : '1px solid #e2e8f0', overflow:'hidden', background:'#fff', boxShadow:'0 2px 8px rgba(0,0,0,0.06)', opacity: 1}}>
 
               {/* ヘッダー: 画像あり→画像、なし→カテゴリカラーのグラデーション */}
               <div style={{position:'relative', height: m.image_url ? '140px' : '90px', background: m.image_url ? '#eee' : `linear-gradient(135deg, ${catColor}dd, ${catColor}88)`}}>
@@ -236,41 +255,9 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
               </div>
 
               <div style={{padding:'10px 12px'}}>
-                {/* アンケート型バッジ */}
-                {m.auto_resolve && (
-                  <div style={{display:'inline-flex', alignItems:'center', gap:'4px', background:'linear-gradient(135deg, #7c3aed, #a855f7)', color:'#fff', padding:'4px 12px', borderRadius:'20px', fontSize:'12px', fontWeight:'bold', marginBottom:'8px', boxShadow:'0 2px 6px rgba(124,58,237,0.35)'}}>
-                    🗳️ みんなの意見
-                  </div>
-                )}
-                {/* 最多票オプション */}
-                {!m.is_resolved && topOpt && m.total_pool > 0 && (
-                  <div style={{display:'flex', alignItems:'center', gap:'8px', marginBottom:'8px', padding:'8px 10px', background:'linear-gradient(135deg, #f8fafc, #eff6ff)', borderRadius:'10px', border:'1px solid #e0e7ff'}}>
-                    <div style={{fontSize:'24px', fontWeight:'900', color:catColor, lineHeight:1, flexShrink:0}}>{topPct}%</div>
-                    <div style={{fontSize:'11px', color:'#475569', lineHeight:1.4, flex:1, minWidth:0}}>
-                      <span style={{fontWeight:'bold'}}>「{topOpt.name}」</span>に<br/>票が集まっています
-                    </div>
-                  </div>
-                )}
-
-                {/* 選択肢バー */}
-                <div style={{display:'grid', gridTemplateColumns: m.market_options.length > 3 ? 'repeat(2, 1fr)' : '1fr', gap:'6px 10px', marginBottom:'10px'}}>
-                  {m.market_options.map((opt: any, i: number) => {
-                    const pct = Math.round((opt.pool / (m.total_pool || 1)) * 100)
-                    const isWinner = m.result_option_id === opt.id
-                    const barColor = isWinner ? '#10b981' : optColors[i % 3]
-                    return (
-                      <div key={opt.id}>
-                        <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-start', fontSize:'12px', marginBottom:'3px', gap:'4px'}}>
-                          <span style={{fontWeight: isWinner ? 'bold' : 'normal', color: isWinner ? '#10b981' : '#1e293b', flex:1, lineHeight:'1.3', fontSize: opt.name.length > 10 ? '10px' : opt.name.length > 6 ? '11px' : '12px'}}>{isWinner ? '👑 ' : ''}{opt.name}</span>
-                          <span style={{fontWeight:'700', color: isWinner ? '#10b981' : '#2563eb', fontSize:'13px', whiteSpace:'nowrap', flexShrink:0}}>{pct}%<span style={{color:'#94a3b8', fontSize:'10px', fontWeight:'normal', marginLeft:'4px'}}>{m.total_pool > 0 ? `${(m.total_pool/Math.max(opt.pool,1)).toFixed(1)}倍` : '—'}</span></span>
-                        </div>
-                        <div style={{height:'7px', background:'#e2e8f0', borderRadius:'4px', overflow:'hidden'}}>
-                          <div style={{width:`${pct}%`, height:'100%', background:barColor, borderRadius:'4px', transition:'width 0.3s'}} />
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+                <JudgmentBox judgments={marketJudgments} options={m.market_options} />
+                <ForecastPanel marketId={m.id} options={m.market_options} ai={ai} human={voters} answerId={marketJudgments[marketJudgments.length - 1]?.option_id ?? m.result_option_id} />
+                {active && ai && <div style={{fontSize:'11px', color:'#475569', lineHeight:1.6, marginBottom:'8px'}}>{PLAN_TEXT[judgePlan(m, ai.question_type)]}</div>}
 
                 {/* 判定基準 */}
                 <div style={{fontSize:'10px', color:'#94a3b8', marginBottom: m.source_url ? '6px' : '10px', lineHeight:1.5}}>
@@ -307,8 +294,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
                     <button onClick={()=>setSelectedMarketId(m.id)} className="yosoru-btn" style={{width:'100%', padding:'12px', background:`linear-gradient(135deg, ${catColor}, ${catColor}cc)`, color:'#fff', borderRadius:'12px', fontWeight:'bold', border:'none', fontSize:'15px', boxShadow:`0 4px 14px ${catColor}55`, position:'relative', overflow:'hidden'}}>🔮 ヨソる</button>
                   )
                 ) : (
-                  <div style={{textAlign:'center', fontSize:'12px', color: m.is_resolved ? '#10b981' : '#94a3b8', padding:'8px', background: m.is_resolved ? '#ecfdf5' : '#f1f5f9', borderRadius:'8px', fontWeight: m.is_resolved ? 'bold' : 'normal'}}>
-                    {m.is_resolved ? `正解: ${m.market_options.find((o:any) => o.id === m.result_option_id)?.name || '未設定'}` : '判定中'}
+                  marketJudgments.length === 0 && <div style={{textAlign:'center', fontSize:'12px', color: m.is_resolved ? '#047857' : '#475569', padding:'8px', background: m.is_resolved ? '#ecfdf5' : '#f1f5f9', borderRadius:'8px', fontWeight: m.is_resolved ? 'bold' : 'normal'}}>
+                    {m.is_resolved ? `正解: ${m.market_options.find((o:any) => o.id === m.result_option_id)?.name || '未設定'}` : '⚖️ 判定中'}
                   </div>
                 )}
                 {/* シェアボタン */}
@@ -340,6 +327,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
             </div>
           ))}
           </div>
+          <AiRanking />
         </div>
       )}
 
@@ -367,6 +355,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
             <h3 style={{fontSize:'16px', fontWeight:'800', margin:'0 0 15px'}}>📜 ヨソり履歴</h3>
             {myBets.map(b => {
               const isWin = b.markets.is_resolved && b.markets.result_option_id === b.market_option_id;
+              const isRefunded = b.markets.is_resolved && b.markets.result_option_id === null;
               const pool = b.markets.total_pool || 0;
               const winOption = b.markets.market_options?.find((o:any) => o.id === b.market_option_id);
               const winOptionPool = winOption?.pool || 0;
@@ -374,7 +363,7 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
               const payout = isWin ? Math.floor(b.amount * Number(odds)) : 0;
 
               return (
-                <div key={b.id} style={{padding:'15px', background:'#fff', border:'1px solid #e2e8f0', borderRadius:'16px', marginBottom:'10px', borderLeft: b.markets.is_resolved && isWin ? '6px solid #10b981' : b.markets.is_resolved ? '6px solid #ef4444' : '6px solid #cbd5e1'}}>
+                <div key={b.id} style={{padding:'15px', background:'#fff', border:'1px solid #e2e8f0', borderRadius:'16px', marginBottom:'10px', borderLeft: isRefunded ? '6px solid #94a3b8' : isWin ? '6px solid #10b981' : b.markets.is_resolved ? '6px solid #ef4444' : '6px solid #cbd5e1'}}>
                   <div style={{fontSize:'11px', color:'#64748b'}}>{b.markets.title}</div>
                   <div style={{display:'flex', justifyContent:'space-between', alignItems:'flex-end', marginTop:'5px'}}>
                     <div>
@@ -384,8 +373,8 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
                       )}
                     </div>
                     <div style={{textAlign:'right'}}>
-                      <div style={{fontSize: isWin ? '14px' : '12px', fontWeight:'bold', color: b.markets.is_resolved ? (isWin ? '#10b981' : '#ef4444') : '#666'}}>
-                        {b.markets.is_resolved ? (isWin ? '🎉🎯 的中！' : '😢 不的中') : '⏳ 判定中'}
+                      <div style={{fontSize: isWin ? '14px' : '12px', fontWeight:'bold', color: b.markets.is_resolved && !isRefunded ? (isWin ? '#10b981' : '#ef4444') : '#666'}}>
+                        {isRefunded ? '↩️ ポイント返却' : b.markets.is_resolved ? (isWin ? '🎉🎯 的中！' : '😢 不的中') : '⏳ 判定中'}
                       </div>
                       {isWin && (
                         <button 
@@ -414,7 +403,9 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key`}
             <h3 style={{borderBottom:'3px solid #3b82f6', paddingBottom:'8px', marginTop:0, fontWeight:'900'}}>📖 ヨソるの遊び方</h3>
             <p>1. 未来に起こる出来事を予想し、自分の信じる答えにポイントをヨソ（ベット）ります。</p>
             <p>2. 予想が的中すると、外れた人のポイントを含めたプールから、オッズに応じて配当ポイントを獲得できます。</p>
-            <p>3. ポイントは無料のゲーム内通貨であり、現実の金銭で購入したり換金したりすることはできません。</p>
+            <p>3. 「🤖 AI100人」は、性格の違うAIたちによる予想です。実際の人の票とは分けて表示し、ポイントの配当にも含めません。</p>
+            <p>4. 結果は、公式発表や報道で確かめて「✅ 確定結果」として発表します。結果が出るのが先の問いは、締切時に「🤖 AI判定」で精算し、後日「📣 答え合わせ」をします。正解のない問いや、結果を確かめられない問いは、使ったポイントを返却します。</p>
+            <p>5. ポイントは無料のゲーム内通貨であり、現実の金銭で購入したり換金したりすることはできません。</p>
           </section>
 
           <section style={{background:'#fff', padding:'20px', borderRadius:'16px', border:'1px solid #e2e8f0'}}>

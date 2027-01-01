@@ -10,11 +10,12 @@ export async function runWeekly(): Promise<{ tweetId: string | null; content: st
 
   const [resolvedRes, topUsersRes] = await Promise.all([
     sb
-      .from('markets')
-      .select('title, market_options(name, pool), total_pool')
-      .eq('is_resolved', true)
-      .gte('updated_at', oneWeekAgo)
-      .order('total_pool', { ascending: false })
+      .from('market_judgments')
+      .select('kind, option_id, markets(title, market_options(id, name))')
+      .eq('status', 'published')
+      .in('kind', ['confirmed', 'ai_verdict'])
+      .gte('published_at', oneWeekAgo)
+      .order('published_at', { ascending: false })
       .limit(3),
     sb
       .from('profiles')
@@ -32,13 +33,9 @@ export async function runWeekly(): Promise<{ tweetId: string | null; content: st
   }
 
   const resolvedSummary = resolved
-    .map(m => {
-      const top = (m.market_options as any[]).reduce(
-        (a: any, b: any) => (b.pool > a.pool ? b : a),
-        m.market_options[0]
-      )
-      const pct = Math.round((top?.pool ?? 0) / Math.max(m.total_pool, 1) * 100)
-      return `・「${m.title.slice(0, 30)}」→ ${pct}%が「${top?.name ?? '?'}」と予測`
+    .map(j => {
+      const answer = j.markets.market_options.find((o: any) => o.id === j.option_id)?.name ?? '?'
+      return `・「${j.markets.title.slice(0, 30)}」→ ${j.kind === 'confirmed' ? '結果' : 'AI判定'}は「${answer}」`
     })
     .join('\n')
 
