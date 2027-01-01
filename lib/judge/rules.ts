@@ -62,6 +62,11 @@ export function siteOf(url: string): string {
   return parts.slice(secondLevel ? -3 : -2).join('.')
 }
 
+/** 正解の選択肢すべて。正解がなければ空 */
+export function answersOf(r: { option_id: number | null; extra_option_ids?: number[] | null }): number[] {
+  return r.option_id === null ? [] : [r.option_id, ...(r.extra_option_ids ?? [])]
+}
+
 export type Finding = {
   outcome: 'happened' | 'not_yet' | 'unclear'
   optionId: number | null

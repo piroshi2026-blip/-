@@ -7,6 +7,8 @@ export type PublicJudgment = {
   market_id: number
   kind: JudgmentKind
   option_id: number | null
+  /** 正解が複数あるときの、option_id 以外の正解 */
+  extra_option_ids: number[]
   is_followup: boolean
   confidence: number | null
   summary: string
@@ -35,7 +37,7 @@ export async function loadAiSummaries(marketIds: number[]): Promise<Record<strin
   return Object.fromEntries(((data ?? []) as AiSummary[]).map(s => [s.market_id, s]))
 }
 
-const JUDGMENT_COLUMNS = 'id, market_id, kind, option_id, is_followup, confidence, summary, details, evidence, published_at'
+const JUDGMENT_COLUMNS = 'id, market_id, kind, option_id, extra_option_ids, is_followup, confidence, summary, details, evidence, published_at'
 
 /** 新しく公開された順の判定 */
 export async function loadRecentJudgments(limit: number): Promise<PublicJudgment[]> {

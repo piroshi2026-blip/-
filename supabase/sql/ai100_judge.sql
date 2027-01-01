@@ -42,6 +42,9 @@ create table if not exists public.market_judgments (
   check (status = 'deferred' or kind is not null),
   check (status <> 'proposed' or kind not in ('confirmed', 'ai_verdict') or option_id is not null)
 );
+-- 正解が2つ以上あるとき、option_id 以外の正解。markets 側は公開時に写す
+alter table public.market_judgments add column if not exists extra_option_ids bigint[] not null default '{}';
+alter table public.markets          add column if not exists extra_result_option_ids bigint[] not null default '{}';
 create unique index if not exists market_judgments_one_proposal
   on public.market_judgments (market_id) where status = 'proposed';
 create index if not exists market_judgments_market on public.market_judgments (market_id);
@@ -79,10 +82,11 @@ create or replace view public.ai_records as
 with truth as (
   select m.id as market_id,
          coalesce(c.option_id, case when j.market_id is null then m.result_option_id end) as option_id,
+         coalesce(c.extra_option_ids, '{}') as extra_option_ids,
          coalesce(c.published_at, m.end_date) as decided_at
   from public.markets m
   left join lateral (
-    select option_id, published_at from public.market_judgments
+    select option_id, extra_option_ids, published_at from public.market_judgments
     where market_id = m.id and status = 'published' and kind = 'confirmed'
     order by published_at desc limit 1
   ) c on true
@@ -92,7 +96,7 @@ with truth as (
   ) j on true
   where m.is_resolved
 ), scored as (
-  select v.persona_key, v.option_id = t.option_id as hit,
+  select v.persona_key, (v.option_id = t.option_id or v.option_id = any (t.extra_option_ids)) as hit,
          row_number() over (partition by v.persona_key order by t.decided_at desc, v.market_id desc) as rn
   from public.ai_votes v join truth t on t.market_id = v.market_id
   where v.is_main and t.option_id is not null
@@ -112,6 +116,8 @@ as $$
 declare
   j public.market_judgments%rowtype;
   m public.markets%rowtype;
+  answers bigint[];
+  ratio numeric;
 begin
   select * into j from public.market_judgments where id = judgment_id_input for update;
   if not found or j.status <> 'proposed' then
@@ -119,10 +125,14 @@ begin
   end if;
   select * into m from public.markets where id = j.market_id for update;
 
-  if j.option_id is not null and not exists (
-    select 1 from public.market_options o where o.id = j.option_id and o.market_id = j.market_id
-  ) then
+  -- 正解すべて（重複は除く）
+  select coalesce(array_agg(distinct x), '{}') into answers
+  from unnest(j.extra_option_ids || j.option_id) x where x is not null;
+  if (select count(*) from public.market_options o where o.id = any (answers) and o.market_id = j.market_id) <> cardinality(answers) then
     raise exception 'この問いの選択肢ではありません';
+  end if;
+  if j.option_id is null and cardinality(answers) > 0 then
+    raise exception '正解の指定が正しくありません';
   end if;
 
   if j.is_followup then
@@ -131,7 +141,19 @@ begin
   else
     if m.is_resolved then raise exception 'この問いは確定済みです'; end if;
 
-    if j.kind in ('confirmed', 'ai_verdict') then
+    if j.kind in ('confirmed', 'ai_verdict') and cardinality(answers) > 1 then
+      -- 正解が複数：当てた人の賭けをまとめて1つの正解とみなし、全員に同じ倍率で配る
+      select m.total_pool::numeric / nullif(sum(o.pool), 0) into ratio from public.market_options o where o.id = any (answers);
+      update public.profiles p set point_balance = p.point_balance + s.payout
+      from (
+        select user_id, round(sum(amount) * coalesce(ratio, 0)) as payout
+        from public.bets where market_id = j.market_id and market_option_id = any (answers) group by user_id
+      ) s
+      where p.id = s.user_id;
+      update public.markets
+      set is_resolved = true, result_option_id = j.option_id, extra_result_option_ids = array_remove(answers, j.option_id)
+      where id = j.market_id;
+    elsif j.kind in ('confirmed', 'ai_verdict') then
       -- 引数の型（int / bigint）に左右されないよう数値をそのまま埋め込む
       execute format('select public.resolve_market(market_id_input => %s, winning_option_id => %s)', j.market_id, j.option_id);
       select * into m from public.markets where id = j.market_id;

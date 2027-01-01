@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from 'react'
-import type { JudgmentKind } from '../lib/judge/rules'
+import { answersOf, type JudgmentKind } from '../lib/judge/rules'
 import type { PublicJudgment } from '../lib/publicForecast'
 
 type Proposal = PublicJudgment & {
@@ -7,7 +7,8 @@ type Proposal = PublicJudgment & {
     title: string
     description: string | null
     end_date: string
-    market_options: { id: number; name: string }[]
+    total_pool: number | null
+    market_options: { id: number; name: string; pool: number | null }[]
     ai_market_summary: { counts: Record<string, number>; total: number } | null
   }
 }
@@ -41,14 +42,17 @@ function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
   onOpenMarket: (marketId: number) => void
 }) {
   const [kind, setKind] = useState<JudgmentKind>(p.kind)
-  const [optionId, setOptionId] = useState<number>(p.option_id ?? p.markets.market_options[0]?.id)
+  const [optionIds, setOptionIds] = useState<number[]>(answersOf(p))
   const [summary, setSummary] = useState(p.summary)
   const hasAnswer = kind === 'confirmed' || kind === 'ai_verdict'
-  const answer = p.markets.market_options.find(o => o.id === optionId)?.name
+  const picked = p.markets.market_options.filter(o => optionIds.includes(o.id))
+  const answer = picked.map(o => o.name).join('／')
+  const winningPool = picked.reduce((sum, o) => sum + (o.pool ?? 0), 0)
+  const toggle = (id: number) => setOptionIds(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))
 
   const approve = () => {
     const effect = p.is_followup ? '（答え合わせとして公開。ポイントは動きません）' : hasAnswer ? `正解「${answer}」で配当します。` : 'ポイントを全員に返却します。'
-    if (confirm(`「${p.markets.title}」\n${effect}\nあとから取り消せません。公開しますか？`)) onAction('approve', { id: p.id, kind, optionId, summary })
+    if (confirm(`「${p.markets.title}」\n${effect}\nあとから取り消せません。公開しますか？`)) onAction('approve', { id: p.id, kind, optionIds: picked.map(o => o.id), summary })
   }
 
   return (
@@ -64,13 +68,18 @@ function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
           </select>
         </label>
         {hasAnswer && (
-          <label style={{ fontSize: '12px' }}>正解
-            <select value={optionId} onChange={e => setOptionId(Number(e.target.value))} style={field}>
-              {p.markets.market_options.map(o => (
-                <option key={o.id} value={o.id}>{o.name}{p.markets.ai_market_summary ? `（AI ${p.markets.ai_market_summary.counts[o.id] ?? 0}人）` : ''}</option>
-              ))}
-            </select>
-          </label>
+          <fieldset style={{ fontSize: '12px', border: '1px solid #cbd5e1', borderRadius: '8px', margin: 0, padding: '6px 10px' }}>
+            <legend>正解（複数選べます）</legend>
+            {p.markets.market_options.map(o => (
+              <label key={o.id} style={{ display: 'flex', gap: '8px', padding: '5px 0', lineHeight: 1.5, fontSize: '13px' }}>
+                <input type="checkbox" checked={optionIds.includes(o.id)} onChange={() => toggle(o.id)} />
+                <span>{o.name}<span style={{ color: '#64748b' }}>（{o.pool ?? 0}pt{p.markets.ai_market_summary ? `・AI ${p.markets.ai_market_summary.counts[o.id] ?? 0}人` : ''}）</span></span>
+              </label>
+            ))}
+            {!p.is_followup && winningPool > 0 && (
+              <div style={{ color: '#047857', fontWeight: 'bold' }}>当てた人の配当：賭けたポイントの約{((p.markets.total_pool ?? 0) / winningPool).toFixed(2)}倍</div>
+            )}
+          </fieldset>
         )}
         <label style={{ fontSize: '12px' }}>サイトに出す理由
           <textarea value={summary} onChange={e => setSummary(e.target.value)} rows={5} style={{ ...field, lineHeight: 1.6, fontFamily: 'inherit' }} />
@@ -82,7 +91,7 @@ function ProposalCard({ proposal: p, busy, onAction, onOpenMarket }: {
         </ul>
       )}
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '10px' }}>
-        <button disabled={busy} onClick={approve} style={button('#047857')}>この内容で公開</button>
+        <button disabled={busy || (hasAnswer && picked.length === 0)} onClick={approve} style={button('#047857')}>この内容で公開</button>
         <button disabled={busy} onClick={() => onAction('retry', { id: p.id })} style={button('#64748b')}>もう一度調べる</button>
         <button onClick={() => onOpenMarket(p.market_id)} style={button('#0369a1')}>問い管理で見る</button>
       </div>

@@ -18,7 +18,7 @@ const actions: Record<string, (body: Record<string, any>) => Promise<unknown>> =
   async list() {
     const { data, error } = await getServiceSupabase()
       .from('market_judgments')
-      .select('*, markets(id, title, description, end_date, resolution_date, market_options(id, name), ai_market_summary(counts, total))')
+      .select('*, markets(id, title, description, end_date, resolution_date, total_pool, market_options(id, name, pool), ai_market_summary(counts, total))')
       .eq('status', 'proposed')
       .order('created_at', { ascending: false })
     if (error) throw new Error(error.message)
@@ -26,12 +26,15 @@ const actions: Record<string, (body: Record<string, any>) => Promise<unknown>> =
   },
   run: () => runJudge(3),
   vote: () => castPendingAiVotes(3),
-  async approve({ id, kind, optionId, summary }) {
+  async approve({ id, kind, optionIds, summary }) {
     if (!KINDS.includes(kind)) throw new Error('判定の種類が不正です')
     const hasAnswer = kind === 'confirmed' || kind === 'ai_verdict'
+    const answers = hasAnswer && Array.isArray(optionIds) ? [...new Set(optionIds.map(Number))] : []
+    if (hasAnswer && answers.length === 0) throw new Error('正解を選んでください')
     await updateProposal(Number(id), {
       kind,
-      option_id: hasAnswer ? Number(optionId) : null,
+      option_id: answers[0] ?? null,
+      extra_option_ids: answers.slice(1),
       summary: String(summary ?? '').trim(),
     })
     await publishJudgment(Number(id))

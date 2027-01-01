@@ -11,7 +11,7 @@ export async function runWeekly(): Promise<{ tweetId: string | null; content: st
   const [resolvedRes, topUsersRes] = await Promise.all([
     sb
       .from('market_judgments')
-      .select('kind, option_id, markets(title, market_options(id, name))')
+      .select('kind, option_id, extra_option_ids, markets(title, market_options(id, name))')
       .eq('status', 'published')
       .in('kind', ['confirmed', 'ai_verdict'])
       .gte('published_at', oneWeekAgo)
@@ -34,7 +34,7 @@ export async function runWeekly(): Promise<{ tweetId: string | null; content: st
 
   const resolvedSummary = resolved
     .map(j => {
-      const answer = j.markets.market_options.find((o: any) => o.id === j.option_id)?.name ?? '?'
+      const answer = j.markets.market_options.filter((o: any) => o.id === j.option_id || j.extra_option_ids.includes(o.id)).map((o: any) => o.name).join('／') || '?'
       return `・「${j.markets.title.slice(0, 30)}」→ ${j.kind === 'confirmed' ? '結果' : 'AI判定'}は「${answer}」`
     })
     .join('\n')
