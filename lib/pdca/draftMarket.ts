@@ -220,7 +220,11 @@ AIエージェント・宇宙・核融合・クリーンエネルギー・医療
 ・選挙・大会・発売などの日程は、見出しや文脈情報から確かめられるものだけを使う。存在しない予定をtitleに使うことは絶対禁止。
 ・すでに結果が出ていること、終わった年や大会を問いにしない。
 
-【結果が早く出ること】1〜2週間以内に結果がわかり、公式発表や報道で誰でも確かめられる題材を優先する。誰もが名前を知っている人物・作品・大会・数字を選ぶ。
+【結果が必ず出ること - 厳守】1〜2週間以内、遅くとも1か月以内に、公式発表や報道で誰でも答えを確かめられる問いだけを作る。
+・判定に使う数字や発表が、その日までに実際に公表されるものか確かめる。誰も集計していない割合・シェア・意識の変化などは使わない。
+・「2027年末までに」のように、答えが出るのが1か月より先の問いは作らない。大きな話題でも、近い節目（次の発表・試合・会合・発売・指標）に絞る。
+・「未公表」「不明」「判定不能」を選択肢に入れない。
+・ほぼ答えが決まっている問いにしない。どの選択肢にも十分な可能性があること。
 
 必須キー（すべて含めること）:
 title: 問いのタイトル。見出しそのままは禁止。具体的な数字・人名・期日を入れた「〜するか？」形式・60文字以内
@@ -228,17 +232,10 @@ description: 判定基準1〜2文。「公式の公表・実績・主要報道�
 category: 利用可能なカテゴリ一覧から完全一致で1つ選ぶ
 options: ちょうど3つの選択肢（各15文字以内・体言止め）
 endDays: 3〜14の整数。結果が出る前に締め切ること
-result_date: 結果がわかる見込みの日（YYYY-MM-DD）。正解のない問いなら空文字
-auto_resolve: 【重要】以下のいずれかに該当する場合は true、それ以外は false
-  - descriptionが「〜年のデータで判定」「〜年時点で」など、endDaysの期間内に入手できない将来データを根拠にしている
-  - 嗜好・価値観・考え方を問う問い（「〜すべきか」「〜は正しいか」「好みはどちら」など）
-  - 正誤が客観的事実で決まらない問い
+result_date: 結果が公表される日（YYYY-MM-DD）。締切より後で、今日から1か月以内
 
-出力例（近い未来に結果が出る問い → auto_resolve: false）:
-{"title":"日経平均、来週末の終値は今週末を上回るか？","description":"東京証券取引所の終値で判定。公式の公表値を根拠に、運営判断で確定します。","category":"経済・投資","options":["上回る","下回る","取引停止など"],"endDays":5,"result_date":"${jstDateString(new Date(Date.now() + 8 * 86_400_000))}","auto_resolve":false}
-
-出力例（2028年以降のデータが必要 → auto_resolve: true）:
-{"title":"核融合発電、2030年までに商用化されるか？","description":"2030年時点の商用炉稼働データで判定します。","category":"テクノロジー","options":["商用化成功","研究段階止まり","別方式で実現"],"endDays":14,"result_date":"","auto_resolve":true}`
+出力例:
+{"title":"日経平均、来週末の終値は今週末からどう動く？","description":"東京証券取引所の終値で判定。公式の公表値を根拠に、運営判断で確定します。","category":"経済・投資","options":["500円以上高い","500円未満の差","500円以上安い"],"endDays":5,"result_date":"${jstDateString(new Date(Date.now() + 8 * 86_400_000))}"}`
 
 async function callClaudeForDraft(userContent: string, systemPrompt?: string): Promise<Partial<DraftMarket>> {
   const key = process.env.ANTHROPIC_API_KEY?.trim()
@@ -327,6 +324,8 @@ async function rewriteEchoingTitle(
   }
 }
 
+const THEME_DESCRIPTION = '正解のない問いです。締切後に票の内訳と論点を公表し、ポイントは返却します。'
+
 const CLAUDE_THEME_SYSTEM = `あなたは予測市場「ヨソる」の編集長です。社会・哲学・科学テーマを「読んだ瞬間に意見が出る問い」に変換します。
 JSONオブジェクト1つのみ返す。配列・コードブロック・説明文は不要。
 
@@ -336,14 +335,13 @@ JSONオブジェクト1つのみ返す。配列・コードブロック・説明
 
 必須キー:
 title: 問いのタイトル。60文字以内・「〜すべきか？」「〜はどうなるか？」「〜は正当化されるか？」形式
-description: 「正解のない問いです。締切後に票の内訳と論点を公表し、ポイントは返却します。」とそのまま書く
 category: 利用可能なカテゴリ一覧から完全一致で1つ選ぶ
 options: 3つの選択肢（各15文字以内・体言止め）。賛成/反対/条件付き、または三択の価値観対立を表現
 endDays: 7〜14の整数
 auto_resolve: 哲学・価値観・嗜好・社会テーマは常に true（客観的な正誤が1年以内に出ないため）
 
 出力例:
-{"title":"AIとロボットが労働を代替すると社会は豊かになるか？","description":"正解のない問いです。締切後に票の内訳と論点を公表し、ポイントは返却します。","category":"テクノロジー","options":["豊かになる","格差が拡大する","人間の役割が変わる"],"endDays":14,"auto_resolve":true}`
+{"title":"AIとロボットが労働を代替すると社会は豊かになるか？","category":"テクノロジー","options":["豊かになる","格差が拡大する","人間の役割が変わる"],"endDays":14,"auto_resolve":true}`
 
 export async function draftMarketFromTrend(
   item: TrendItem,
@@ -454,7 +452,7 @@ export async function draftMarketFromTrend(
   const descRaw = String(parsed.description || '').trim()
   const finalDescription = isBlackburnAwardsTopic(item.title)
     ? BLACKBURN_DESCRIPTION
-    : ensureResolutionDescription(descRaw)
+    : item.isTheme ? THEME_DESCRIPTION : ensureResolutionDescription(descRaw)
 
   const optsRaw = isBlackburnAwardsTopic(item.title)
     ? BLACKBURN_OPTIONS
